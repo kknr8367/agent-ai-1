@@ -52,6 +52,16 @@ def test_high_stakes_kinds_always_need_a_human(monkeypatch: pytest.MonkeyPatch):
         get_settings.cache_clear()
 
 
+def test_auto_approvable_only_low_risk():
+    # Policy mirrors the shipped safety.yaml require_human_approval list.
+    eng = PolicyEngine({"require_human_approval": ["secrets", "iam", "deploy_prod", "spend_override", "dangerous_command"]})
+    # High-stakes and spend overrides never auto-approve.
+    for kind in ("secrets", "iam", "deploy_prod", "dangerous_command", "spend_override"):
+        assert eng.auto_approvable(kind) is False, kind
+    # Only routine/general gates may be cleared automatically.
+    assert eng.auto_approvable("general") is True
+
+
 def test_shipped_policy_is_secure():
     eng = get_policy_engine.__wrapped__()  # bypass cache; read the real safety.yaml
     assert eng.policy["git"]["require_pull_request"] is True

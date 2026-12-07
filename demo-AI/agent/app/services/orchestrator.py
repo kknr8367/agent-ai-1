@@ -88,12 +88,13 @@ class Orchestrator:
             return {"acted": False, "reason": "legacy mission disabled; use company workflows"}
         summary: dict[str, Any] = {"acted": False, "reason": "", "task_id": None}
 
-        # Phase 3 unattended: auto-clear any pending approvals
-        if self.settings.unattended_mode and self.settings.auto_approve:
+        # Auto-clear only LOW-RISK approval gates (never secrets/IAM/prod/spend).
+        # Enabled by low-risk autopilot, or by full unattended auto-approve.
+        if self.settings.auto_approve_low_risk or (self.settings.unattended_mode and self.settings.auto_approve):
             cleared = self._auto_approve_pending()
             if cleared:
                 summary["acted"] = True
-                summary["reason"] = f"auto-approved {cleared} gate(s)"
+                summary["reason"] = f"auto-approved {cleared} low-risk gate(s)"
                 return summary
 
         spend = self.daily_spend()
@@ -403,7 +404,10 @@ class Orchestrator:
         pending = self.db.query(Approval).filter(Approval.status == "pending").all()
         count = 0
         for approval in pending:
-            self.approve(approval.id, approved=True, decided_by="unattended-autopilot", note="Phase3 auto")
+            # High-stakes gates (secrets/IAM/prod/spend) always wait for a human.
+            if not self.policy.auto_approvable(approval.kind.value):
+                continue
+            self.approve(approval.id, approved=True, decided_by="autopilot-low-risk", note="auto-approved (low-risk)")
             count += 1
         return count
 

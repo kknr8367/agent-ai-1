@@ -94,6 +94,17 @@ class PolicyEngine:
             return False
         return kind in set(self.policy.get("require_human_approval", []))
 
+    def auto_approvable(self, kind: str) -> bool:
+        """True only for genuinely low-risk gates the agent may clear on its own.
+
+        High-blast-radius kinds (secrets/IAM/prod deploy) and anything the policy
+        lists under require_human_approval (e.g. spend overrides) always wait for a
+        human — so low-risk autopilot never silently clears a production decision.
+        """
+        if kind in ALWAYS_HUMAN_KINDS:
+            return False
+        return kind not in set(self.policy.get("require_human_approval", []))
+
     def production_deploy_allowed(self, approved: bool) -> bool:
         if not self.policy.get("deploy", {}).get("production_requires_approval", True):
             return True

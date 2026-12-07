@@ -79,6 +79,11 @@ class Settings(BaseSettings):
     # must be a deliberate choice set in .env, never the shipped default.
     unattended_mode: bool = False
     auto_approve: bool = False
+    # Safe middle ground: when true, the agent auto-clears only GENUINELY low-risk
+    # approval gates (general kind) so the console only ever asks you about
+    # high-stakes decisions (secrets, IAM, prod deploy, spend overrides). Those
+    # always wait for a human regardless of this flag. Does not require unattended.
+    auto_approve_low_risk: bool = False
     auto_deploy_staging: bool = False
     auto_deploy_production: bool = False
     gcp_project_id: str | None = None

@@ -80,6 +80,8 @@ export default function ApprovalsPage() {
         <p className="muted">
           The agent pauses here for decisions that change production. Secrets, IAM and production
           deploys always require a human — even in unattended mode — and a release manager to approve.
+          With low-risk autopilot enabled, routine gates clear automatically and only high-stakes
+          decisions reach this queue.
         </p>
       </div>
       <div className="hero-actions"><Link className="dashboard-cta" href="/">Mission Control</Link></div>

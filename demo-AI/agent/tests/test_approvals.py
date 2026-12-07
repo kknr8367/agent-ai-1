@@ -96,3 +96,24 @@ def test_decide_missing_is_404(client: TestClient):
 
 def test_approvals_require_auth(client: TestClient):
     assert client.get("/api/approvals").status_code == 401
+
+
+def test_low_risk_autopilot_clears_general_but_not_high_stakes(client: TestClient, monkeypatch):
+    from app.config import get_settings
+
+    # Opt into low-risk autopilot (without full unattended mode).
+    monkeypatch.setattr(get_settings(), "auto_approve_low_risk", True)
+
+    general = _create(client, "general", "Routine: refresh a cache key")
+    secret = _create(client, "secrets", "Rotate production secret")
+    prod = _create(client, "deploy_prod", "Deploy to production")
+
+    # A legacy mission tick runs the auto-approver.
+    assert client.post("/api/mission/tick", headers=HEADERS).status_code == 200
+
+    statuses = {a["id"]: a["status"] for a in client.get("/api/approvals?status=approved", headers=HEADERS).json()}
+    pending = {a["id"] for a in client.get("/api/approvals", headers=HEADERS).json()}
+
+    assert statuses.get(general) == "approved"      # low-risk cleared automatically
+    assert secret in pending                         # high-stakes still waits for a human
+    assert prod in pending
