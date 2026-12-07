@@ -8,3 +8,8 @@ demo-AI/.venv/
 **/__pycache__/
 **/.pytest_cache/
 *.pyc
+
+# Node / Next / TypeScript build artifacts
+**/node_modules/
+**/.next/
+*.tsbuildinfo

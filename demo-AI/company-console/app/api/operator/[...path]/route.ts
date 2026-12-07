@@ -2,8 +2,8 @@ import type { NextRequest } from "next/server";
 
 type Context = { params: Promise<{ path: string[] }> };
 
-const read = /^(?:company\/(?:overview|dashboard|org|products|oss|autopilot|goals\/[1-9]\d*)|bridge\/status|agents\/registry|operations\/(?:overview|diagnostics|identity))$/;
-const write = /^(?:company\/(?:tick|products\/ingest|autopilot\/[1-9]\d*|goals(?:\/[1-9]\d*\/retry)?|oss\/import)|power\/burst|agents\/adopt\/recommend|operations\/(?:manual|load|cleanup|release(?:\/[1-9]\d*\/cancel)?))$/;
+const read = /^(?:company\/(?:overview|dashboard|org|products|oss|autopilot|goals\/[1-9]\d*)|bridge\/status|agents\/registry|operations\/(?:overview|diagnostics|identity)|approvals)$/;
+const write = /^(?:company\/(?:tick|products\/ingest|autopilot\/[1-9]\d*|goals(?:\/[1-9]\d*\/retry)?|oss\/import)|power\/burst|agents\/adopt\/recommend|operations\/(?:manual|load|cleanup|release(?:\/[1-9]\d*\/cancel)?)|approvals\/[1-9]\d*\/decide)$/;
 
 async function forward(request: NextRequest, { params }: Context) {
   const path = (await params).path.join("/");

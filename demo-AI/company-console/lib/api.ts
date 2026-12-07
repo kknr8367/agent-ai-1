@@ -80,6 +80,38 @@ export type GoalReport = {
 };
 
 export type OperatorIdentity = { name: string; role: "viewer" | "operator" | "release_manager" };
+
+// Human approval gates. High-stakes kinds always require a human (enforced in the
+// backend) and, in the UI, require a release manager to decide.
+export const HIGH_STAKES_KINDS = ["secrets", "iam", "deploy_prod"] as const;
+
+export type Approval = {
+  id: number;
+  task_id: number | null;
+  kind: string;
+  title: string;
+  details: string;
+  status: string;
+  decided_by: string | null;
+  decided_at: string | null;
+  created_at: string;
+};
+
+export function listApprovals(signal?: AbortSignal): Promise<Approval[]> {
+  return companyFetch<Approval[]>("/api/approvals", { signal });
+}
+
+export function decideApproval(
+  id: number,
+  approved: boolean,
+  decidedBy: string,
+  note = "",
+): Promise<Approval> {
+  return companyFetch<Approval>(`/api/approvals/${id}/decide`, {
+    method: "POST",
+    body: JSON.stringify({ approved, decided_by: decidedBy, note }),
+  });
+}
 export type AgentBlocker = {
   id: number; title: string; product: string; role: string; priority: number;
   reason: string; kind: string; next_step: string; help_url: string; updated_at: string;

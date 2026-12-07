@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { companyFetch, getToken, storeToken, type AgentDashboard, type GoalReport, type OperatorIdentity, type Overview } from "@/lib/api";
+import { companyFetch, getToken, listApprovals, storeToken, type AgentDashboard, type GoalReport, type OperatorIdentity, type Overview } from "@/lib/api";
 import { ActivityChart, AgentHealth, BlockerList, EvidenceList, InFlightWork, WorkerList } from "./dashboard-panels";
 
 const TRACKS = {
@@ -26,6 +26,7 @@ export default function CommandPage() {
   const [data, setData] = useState<Overview | null>(null);
   const [dashboard, setDashboard] = useState<AgentDashboard | null>(null);
   const [identity, setIdentity] = useState<OperatorIdentity | null>(null);
+  const [pendingApprovals, setPendingApprovals] = useState<number | null>(null);
   const [token, setToken] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState("");
@@ -47,15 +48,17 @@ export default function CommandPage() {
     loading.current = request;
     try {
       const init = { signal: request.signal };
-      const [o, d, account] = await Promise.all([
+      const [o, d, account, approvals] = await Promise.all([
         companyFetch<Overview>("/api/company/overview", init),
         companyFetch<AgentDashboard>("/api/company/dashboard", init),
         companyFetch<OperatorIdentity>("/api/operations/identity", init),
+        listApprovals(request.signal),
       ]);
       if (request.signal.aborted) return;
       setData(o);
       setDashboard(d);
       setIdentity(account);
+      setPendingApprovals(approvals.length);
       setRefreshed(new Date());
       setErr("");
     } catch (e) {
@@ -166,6 +169,7 @@ export default function CommandPage() {
       </section>
 
       <section className="pulse" aria-label="Company status">
+        <Link className="panel" href="/approvals" aria-label={`Pending approvals: ${pendingApprovals ?? "unknown"}`}><h2>Pending approvals</h2><strong data-status={pendingApprovals ? "blocked" : undefined}>{pendingApprovals ?? "—"}</strong></Link>
         <div className="panel"><h2>Claude Code bridge</h2><strong data-status={dashboard ? dashboard.health.bridge_ready ? "done" : "blocked" : undefined}>{dashboard ? dashboard.health.bridge_ready ? "Online" : "Offline" : "Unknown"}</strong></div>
         <div className="panel"><h2>Active goals</h2><strong>{dashboard ? dashboard.goals.active ?? 0 : "—"}</strong></div>
         <div className="panel"><h2>Blocked goals</h2><strong data-status={dashboard?.goals.blocked ? "blocked" : undefined}>{dashboard ? dashboard.goals.blocked ?? 0 : "—"}</strong></div>

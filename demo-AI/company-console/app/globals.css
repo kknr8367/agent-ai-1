@@ -340,6 +340,9 @@ button:not(:disabled):hover { filter: brightness(1.15); }
 .evidence-detail, .blocker-reason { color: var(--ink); font-size: .88rem; }
 .blocker-reason { white-space: pre-wrap; border-inline-start: 2px solid #e89daf; padding-inline-start: .55rem; }
 .blocker-item .dashboard-links { margin-top: .65rem; font-size: .85rem; }
+.approval-list { list-style: none; margin: .5rem 0 0; padding: 0; display: grid; gap: .75rem; }
+.approval-item { border: 1px solid var(--line, #e4e4ea); border-radius: 10px; padding: .85rem 1rem; }
+.approval-item .hero-actions { margin-top: .65rem; }
 .dashboard-links button { font-size: .83rem; }
 .command [id] { scroll-margin-block-start: 1rem; }
 @media (min-width: 781px) {
