@@ -1,0 +1,43 @@
+# Pluggable AI agent backends — Claude Code is primary; others adoptable.
+version: 1
+primary: claude_code_local
+
+agents:
+  - id: claude_code_local
+    name: Claude Code (Windows bridge)
+    status: active
+    transport: bridge
+    description: Primary brain via Claude Code subscription on Windows Server
+    adopt_when: always
+
+  - id: openhands
+    name: OpenHands
+    status: available
+    transport: http_api
+    repo: https://github.com/OpenHands/OpenHands
+    license_spdx: MIT
+    description: Self-hosted autonomous coding agent (optional parallel queue)
+    adopt_when: need long-running sandbox swarm without Windows bridge
+
+  - id: aider
+    name: Aider
+    status: available
+    transport: cli
+    repo: https://github.com/Aider-AI/aider
+    license_spdx: Apache-2.0
+    description: Pair-programming CLI for focused file edits
+    adopt_when: small scoped diffs when Claude Code saturated
+
+  - id: shep
+    name: Shep
+    status: available
+    transport: orchestrator
+    repo: https://github.com/shep-ai/shep
+    license_spdx: MIT
+    description: Parallel worktrees → PR + CI auto-fix
+    adopt_when: multi-PR CI heal loops
+
+adoption_policy:
+  - Never replace Claude Code as default without agent_adopter role note
+  - Vendor OSS under vendor/oss with NOTICE + SPDX
+  - New agent = plugin entry here + thin executor in agent/app/executors/

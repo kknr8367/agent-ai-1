@@ -1,0 +1,19 @@
+project_id   = "YOUR_GCP_PROJECT"
+region       = "us-central1"
+zone         = "us-central1-a"
+name_prefix  = "cloudops"
+machine_type = "e2-standard-2"
+
+git_repo_url = "https://github.com/YOUR_ORG/demo-AI.git"
+git_branch   = "main"
+
+bridge_token = "generate-a-long-random-bridge-token"
+api_token    = "generate-a-long-random-api-token"
+
+# Brain is laptop Claude Code via bridge — leave API empty / unused
+executor_mode     = "claude_code_local"
+anthropic_api_key = ""
+
+enable_caddy         = false
+enable_public_https  = false
+domain               = ""

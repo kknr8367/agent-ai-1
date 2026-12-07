@@ -1,0 +1,10 @@
+# macOS archive metadata (from the zip)
+__MACOSX/
+
+# Local Python virtualenv used for verification
+demo-AI/.venv/
+
+# Python caches
+**/__pycache__/
+**/.pytest_cache/
+*.pyc

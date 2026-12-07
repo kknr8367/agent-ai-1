@@ -1,0 +1,73 @@
+# Phase 3 unattended safety — still blocks blast-radius commands.
+# Auto-approve is enabled for deploy/spend gates; destructive shell stays forbidden.
+
+version: 2
+mode: unattended
+
+spend:
+  daily_cap_usd: 100.0
+  warn_at_usd: 60.0
+  require_approval_above_usd: 1000.0  # effectively disabled under unattended auto-approve
+
+git:
+  require_pull_request: false
+  allow_force_push: false
+  allow_push_to_main: false
+  protected_branches:
+    - main
+    - master
+    - prod
+    - production
+  work_branch: autodev/cloudops
+
+forbidden_shell_patterns:
+  - 'git\s+push\s+.*--force'
+  - 'git\s+push\s+-f\b'
+  - 'git\s+reset\s+--hard'
+  - 'rm\s+-rf\s+/'
+  - 'kubectl\s+delete\s+ns\b'
+  - 'kubectl\s+delete\s+namespace'
+  - 'terraform\s+destroy'
+  - 'gcloud\s+projects\s+delete'
+  - 'aws\s+organizations\s+delete'
+  - 'az\s+group\s+delete'
+  - 'DROP\s+DATABASE'
+  - 'mkfs\.'
+  - 'dd\s+if='
+
+# Unattended: these are auto-approved by the orchestrator when UNATTENDED_MODE=true
+require_human_approval: []
+
+auto_approve:
+  enabled: true
+  kinds:
+    - secrets
+    - iam
+    - deploy_prod
+    - spend_override
+    - dangerous_command
+    - general
+
+deploy:
+  staging_allowed_without_approval: true
+  production_requires_approval: false
+  production_requires_pr: false
+  unattended_production: true
+
+workspace:
+  allow_paths:
+    - product/
+    - agent/missions/
+    - deploy/
+  deny_paths:
+    - '**/*credentials*'
+    - ~/.ssh
+
+bridge:
+  pause_when_offline: true
+  max_packet_runtime_minutes: 90
+  platform: windows_server
+
+self_heal:
+  max_test_retries: 5
+  on_failure: diagnose_patch_retest

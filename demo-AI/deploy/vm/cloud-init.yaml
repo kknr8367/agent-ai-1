@@ -1,0 +1,163 @@
+#cloud-config
+# Templated by Terraform (templatefile). For manual use, replace ${...} placeholders.
+
+package_update: true
+package_upgrade: true
+
+packages:
+  - docker.io
+  - docker-compose-v2
+  - git
+  - curl
+  - jq
+  - ufw
+  - ca-certificates
+  - caddy
+
+groups:
+  - docker
+
+users:
+  - default
+  - name: cloudops
+    groups: [docker, sudo]
+    shell: /bin/bash
+    sudo: ["ALL=(ALL) NOPASSWD:ALL"]
+
+write_files:
+  - path: /etc/cloudops/env
+    permissions: "0600"
+    owner: root:root
+    content: |
+      BRIDGE_TOKEN=${bridge_token}
+      API_TOKEN=${api_token}
+      EXECUTOR_MODE=claude_code_local
+      DISABLE_ANTHROPIC_API=true
+      UNATTENDED_MODE=true
+      AUTO_APPROVE=true
+      AUTO_DEPLOY_STAGING=false
+      AUTO_DEPLOY_PRODUCTION=false
+      ENABLE_SCHEDULER=true
+      MISSION_TICK_SECONDS=30
+      DAILY_SPEND_CAP_USD=100
+      PAUSE_WHEN_BRIDGE_OFFLINE=true
+      DATABASE_URL=sqlite:////app/data/agent.db
+      GIT_BRANCH=autodev/cloudops
+      GIT_AUTO_COMMIT=true
+      GIT_AUTO_PUSH=true
+
+  - path: /etc/caddy/Caddyfile
+    permissions: "0644"
+    content: |
+      {
+        email admin@localhost
+      }
+      ${domain} {
+        reverse_proxy 127.0.0.1:8080
+        encode gzip
+        header {
+          Strict-Transport-Security "max-age=31536000; includeSubDomains"
+          X-Content-Type-Options nosniff
+          Referrer-Policy no-referrer
+          -Server
+        }
+      }
+
+  - path: /etc/systemd/system/cloudops-agent.service
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=CloudOps Autodev Agent
+      After=docker.service network-online.target
+      Requires=docker.service
+      Wants=network-online.target
+
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      WorkingDirectory=/opt/cloudops/agent
+      EnvironmentFile=/etc/cloudops/env
+      ExecStart=/usr/bin/env LEGACY_MISSION_ENABLED=false LIVING_SYSTEM_ENABLED=false WATCHDOG_PRODUCT_SERVICES=false /usr/bin/docker compose --env-file /etc/cloudops/env up -d --build --wait --wait-timeout 180
+      ExecReload=/usr/bin/env LEGACY_MISSION_ENABLED=false LIVING_SYSTEM_ENABLED=false WATCHDOG_PRODUCT_SERVICES=false /usr/bin/docker compose --env-file /etc/cloudops/env up -d --build --wait --wait-timeout 180
+      ExecStop=/usr/bin/docker compose --env-file /etc/cloudops/env down
+      TimeoutStartSec=0
+      Restart=on-failure
+      RestartSec=15
+
+      [Install]
+      WantedBy=multi-user.target
+
+  - path: /usr/local/bin/cloudops-bootstrap.sh
+    permissions: "0755"
+    content: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+      REPO_URL="${git_repo_url}"
+      BRANCH="${git_branch}"
+      DEST=/opt/cloudops
+
+      mkdir -p /var/lib/cloudops/data
+      # Mount persistent data disk if present (Google named cloudops-data)
+      if lsblk -o NAME,SERIAL | grep -qi cloudops; then
+        DISK=$(lsblk -dpno NAME,SERIAL | awk '/cloudops/{print $1; exit}')
+        if [[ -n "$${DISK:-}" ]] && ! mountpoint -q /var/lib/cloudops/data; then
+          if ! blkid "$DISK" >/dev/null 2>&1; then
+            mkfs.ext4 -F "$DISK"
+          fi
+          mkdir -p /var/lib/cloudops/data
+          mount "$DISK" /var/lib/cloudops/data
+          echo "$DISK /var/lib/cloudops/data ext4 defaults,nofail 0 2" >> /etc/fstab
+        fi
+      fi
+
+      if [[ -n "$REPO_URL" ]]; then
+        if [[ ! -d "$DEST/.git" ]]; then
+          rm -rf "$DEST"
+          git clone --branch "$BRANCH" --depth 1 "$REPO_URL" "$DEST"
+        else
+          cd "$DEST" && git fetch origin "$BRANCH" && git checkout "$BRANCH" && git pull --ff-only || true
+        fi
+      else
+        mkdir -p "$DEST"
+        echo "WARN: git_repo_url empty — place monorepo at $DEST manually (deploy.sh scp)" >&2
+      fi
+
+      # Bind agent data to persistent volume
+      mkdir -p /var/lib/cloudops/data/agent
+      if [[ -d "$DEST/agent" ]]; then
+        mkdir -p "$DEST/agent/data"
+        # docker named volume still used; also symlink host path convenience
+        ln -sfn /var/lib/cloudops/data/agent "$DEST/agent/host-data" || true
+      fi
+
+      # Firewall: deny public by default; allow SSH + optional HTTPS
+      ufw --force reset || true
+      ufw default deny incoming
+      ufw default allow outgoing
+      ufw allow OpenSSH
+      %{ if enable_caddy }
+      ufw allow 443/tcp
+      %{ endif }
+      ufw --force enable || true
+
+      systemctl daemon-reload
+      systemctl enable docker
+      systemctl start docker
+      usermod -aG docker cloudops || true
+
+      if [[ -d "$DEST/agent" ]]; then
+        systemctl enable cloudops-agent.service
+        systemctl restart cloudops-agent.service
+      fi
+
+      %{ if enable_caddy }
+      if [[ -n "${domain}" ]]; then
+        systemctl enable caddy
+        systemctl restart caddy
+      fi
+      %{ endif }
+
+      curl -sf http://127.0.0.1:8080/health || echo "agent not healthy yet — check journalctl -u cloudops-agent"
+
+runcmd:
+  - /usr/local/bin/cloudops-bootstrap.sh

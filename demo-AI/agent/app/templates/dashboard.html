@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CloudOps Autodev Agent</title>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --panel: #1a2332;
+      --text: #e7ecf3;
+      --muted: #8b9bb4;
+      --accent: #3d9cf0;
+      --ok: #3ecf8e;
+      --warn: #f0b429;
+      --bad: #f07178;
+      --line: #2a3548;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
+      background: radial-gradient(1200px 600px at 10% -10%, #1c2a44, transparent),
+                  linear-gradient(180deg, #0c1017, #121821 40%, #0f1419);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    header {
+      padding: 1.5rem 2rem;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 1rem;
+      flex-wrap: wrap;
+    }
+    h1 { margin: 0; font-size: 1.35rem; letter-spacing: 0.02em; }
+    .muted { color: var(--muted); font-size: 0.9rem; }
+    main { padding: 1.5rem 2rem 3rem; display: grid; gap: 1.25rem; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 1rem; }
+    .card {
+      background: color-mix(in srgb, var(--panel) 92%, black);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 1rem 1.1rem;
+    }
+    .card h2 { margin: 0 0 0.35rem; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 600; }
+    .card .val { font-size: 1.5rem; font-weight: 600; }
+    .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+    th, td { text-align: left; padding: 0.55rem 0.4rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; }
+    .actions { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.75rem; }
+    button, .btn {
+      background: var(--accent); color: #041018; border: 0; border-radius: 6px;
+      padding: 0.45rem 0.85rem; font-weight: 600; cursor: pointer; text-decoration: none; font-size: 0.85rem;
+    }
+    button.secondary { background: transparent; color: var(--text); border: 1px solid var(--line); }
+    button.danger { background: var(--bad); color: #1a0507; }
+    code { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 0.82rem; }
+    #toast { position: fixed; bottom: 1rem; right: 1rem; background: var(--panel); border: 1px solid var(--line); padding: 0.75rem 1rem; border-radius: 8px; display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>CloudOps Phase 5 Living Agent</h1>
+      <div class="muted">Self-heal · slice self-upgrade · Claude Code brain (Windows)</div>
+    </div>
+    <div><a class="btn" href="{{ console_url }}">Open Mission Control</a></div>
+  </header>
+  <main>
+    <section class="grid" id="stats"></section>
+    <section class="card">
+      <h2>Controls</h2>
+      <div class="actions">
+        <button onclick="tick()">Mission tick</button>
+        <button onclick="livingTick()">Living tick</button>
+        <button class="secondary" onclick="seed()">Seed mission</button>
+        <button class="secondary" onclick="load()">Refresh</button>
+      </div>
+      <p class="muted" style="margin-top:0.75rem">Set <code>localStorage.agentToken</code> to your API token for actions.</p>
+    </section>
+    <section class="card">
+      <h2>Living system (research → slice → verify → rolling restart)</h2>
+      <div id="living"></div>
+    </section>
+    <section class="card">
+      <h2>Active tasks</h2>
+      <div id="tasks"></div>
+    </section>
+    <section class="card">
+      <h2>Pending approvals</h2>
+      <div id="approvals"></div>
+    </section>
+    <section class="card">
+      <h2>Bridge</h2>
+      <div id="bridge"></div>
+    </section>
+  </main>
+  <div id="toast"></div>
+  <script>
+    const token = () => localStorage.getItem('agentToken') || '';
+    const auth = () => token() ? { 'Authorization': 'Bearer ' + token() } : {};
+    function toast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg; el.style.display = 'block';
+      setTimeout(() => el.style.display = 'none', 3200);
+    }
+    async function load() {
+      const h = await fetch('/health').then(r => r.json());
+      document.getElementById('stats').innerHTML = `
+        <div class="card"><h2>Status</h2><div class="val ${h.status==='ok'?'ok':''}">${h.status}</div></div>
+        <div class="card"><h2>Bridge</h2><div class="val ${h.bridge_online?'ok':'warn'}">${h.bridge_online?'online':'offline'}</div></div>
+        <div class="card"><h2>Unfinished</h2><div class="val">${h.unfinished_tasks}</div></div>
+        <div class="card"><h2>Approvals</h2><div class="val ${h.pending_approvals?'warn':''}">${h.pending_approvals}</div></div>
+        <div class="card"><h2>Spend today</h2><div class="val">$${h.daily_spend_usd.toFixed(2)} / ${h.daily_spend_cap_usd}</div></div>
+        <div class="card"><h2>Brain</h2><div class="val" style="font-size:1rem">${h.brain||h.executor_mode}</div></div>
+        <div class="card"><h2>Living</h2><div class="val ${h.living_system_enabled?'ok':'warn'}" style="font-size:1rem">${h.living_system_enabled?'on':'off'}</div></div>`;
+
+      if (!token()) {
+        document.getElementById('tasks').innerHTML = '<p class="muted">Set localStorage.agentToken to view tasks.</p>';
+        document.getElementById('approvals').innerHTML = '';
+        document.getElementById('bridge').innerHTML = '<p class="muted">Health shows bridge; details need token.</p>';
+        document.getElementById('living').innerHTML = '<p class="muted">Token required for living status.</p>';
+        return;
+      }
+      const living = await fetch('/api/living/status', { headers: auth() }).then(r => r.json());
+      document.getElementById('living').innerHTML = `
+        <p>Phase: <code>${living.phase}</code> · Cycle: <strong>${living.cycle}</strong> · Module: <code>${(living.current_module&&living.current_module.id)||'—'}</code></p>
+        <p class="muted">Versions: ${JSON.stringify(living.module_versions||{})}</p>
+        <pre style="white-space:pre-wrap;font-size:0.8rem;color:var(--muted)">${(living.history_tail||[]).slice(-5).map(x=>x.msg).join('\\n')||'No history yet'}</pre>`;
+      const tasks = await fetch('/api/tasks', { headers: auth() }).then(r => r.json());
+      const active = tasks.filter(t => !['completed','cancelled'].includes(t.status));
+      document.getElementById('tasks').innerHTML = active.length ? `<table>
+        <tr><th>ID</th><th>Title</th><th>Phase</th><th>Status</th><th>Attempt</th></tr>
+        ${active.map(t => `<tr><td>${t.id}</td><td>${t.title}</td><td><code>${t.phase}</code></td><td>${t.status}</td><td>${t.attempt}/${t.max_attempts}</td></tr>`).join('')}
+      </table>` : '<p class="muted">No active tasks</p>';
+
+      const approvals = await fetch('/api/approvals', { headers: auth() }).then(r => r.json());
+      document.getElementById('approvals').innerHTML = approvals.length ? `<table>
+        <tr><th>ID</th><th>Kind</th><th>Title</th><th></th></tr>
+        ${approvals.map(a => `<tr><td>${a.id}</td><td>${a.kind}</td><td>${a.title}</td>
+          <td><button onclick="decide(${a.id},true)">Approve</button>
+              <button class="danger" onclick="decide(${a.id},false)">Reject</button></td></tr>`).join('')}
+      </table>` : '<p class="muted">No pending approvals</p>';
+
+      const br = await fetch('/api/bridge/status', { headers: auth() }).then(r => r.json());
+      document.getElementById('bridge').innerHTML = `<p>Queued packets: <strong>${br.queued_packets}</strong> · Claimed: <strong>${br.claimed_packets}</strong></p>
+        <table><tr><th>Client</th><th>Host</th><th>Status</th><th>Last heartbeat</th></tr>
+        ${(br.sessions||[]).map(s => `<tr><td>${s.client_id}</td><td>${s.hostname}</td><td>${s.status}</td><td>${s.last_heartbeat||''}</td></tr>`).join('') || '<tr><td colspan=4 class="muted">No bridge sessions</td></tr>'}
+        </table>`;
+    }
+    async function tick() {
+      const r = await fetch('/api/mission/tick', { method:'POST', headers: auth() });
+      toast(r.ok ? JSON.stringify(await r.json()) : 'Tick failed — check token');
+      load();
+    }
+    async function livingTick() {
+      const r = await fetch('/api/living/tick', { method:'POST', headers: auth() });
+      toast(r.ok ? JSON.stringify(await r.json()) : 'Living tick failed — check token');
+      load();
+    }
+    async function seed() {
+      const r = await fetch('/api/mission/seed', { method:'POST', headers: auth() });
+      toast(r.ok ? 'Mission seeded' : 'Seed failed — check token');
+      load();
+    }
+    async function decide(id, approved) {
+      await fetch(`/api/approvals/${id}/decide`, {
+        method:'POST', headers: { ...auth(), 'Content-Type':'application/json' },
+        body: JSON.stringify({ approved, decided_by: 'dashboard' })
+      });
+      load();
+    }
+    load();
+    setInterval(load, 10000);
+  </script>
+</body>
+</html>

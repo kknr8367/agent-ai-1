@@ -1,0 +1,2 @@
+# Optional extras when using Postgres instead of SQLite
+psycopg2-binary==2.9.10

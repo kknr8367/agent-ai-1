@@ -1,0 +1,11 @@
+[Unit]
+Description=Verify and snapshot the CloudOps agent database
+After=cloudops-agent.service
+ConditionPathExists=/etc/cloudops/env
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/cloudops/agent
+EnvironmentFile=-/etc/cloudops/backup.env
+ExecStart=/usr/bin/bash /opt/cloudops/deploy/vm/backup-agent.sh
+TimeoutStartSec=180

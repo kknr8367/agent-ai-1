@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CloudOps AI Agent — Mission Control</title>
+  <style>
+    :root { color-scheme: dark; font: 16px system-ui, sans-serif; background: #0c1428; color: #eef0ff; }
+    body { margin: 0; min-height: 100dvh; display: grid; place-items: center; }
+    main { width: min(680px, calc(100% - 2rem)); box-sizing: border-box; padding: clamp(1.3rem, 5vw, 3rem);
+      border: 1px solid #55497d; border-radius: 22px; background: linear-gradient(135deg, #29204a, #131c33); }
+    h1 { font-size: clamp(2rem, 6vw, 3.2rem); margin: .35rem 0 .65rem; line-height: 1.07; }
+    p { color: #c0c9e6; line-height: 1.55; }
+    .eyebrow { color: #d3bfff; font-weight: 700; font-size: .75rem; letter-spacing: .15em; }
+    nav { display: flex; flex-wrap: wrap; align-items: center; gap: .85rem; margin-top: 1.35rem; }
+    a { color: #ded0ff; } .main { background: #d4bfff; color: #23183f; border-radius: 8px; padding: .7rem .95rem; font-weight: 750; text-decoration: none; }
+    a:focus-visible { outline: 2px solid #eef0ff; outline-offset: 3px; }
+  </style>
+</head>
+<body>
+  <main>
+    <p class="eyebrow">CLOUDOPS AI AGENT</p>
+    <h1>Agent API</h1>
+    <p>Mission Control is the operator dashboard. Open it for live activity graphs, goal reports, blockers, candidate fixes, and Windows worker status.</p>
+    <nav aria-label="Agent access">
+      <a class="main" href="{{ console_url }}">Open Mission Control</a>
+      <a href="/health">API health</a>
+      <a href="/ready">Readiness</a>
+    </nav>
+  </main>
+</body>
+</html>

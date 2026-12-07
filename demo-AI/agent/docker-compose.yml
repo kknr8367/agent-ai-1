@@ -1,0 +1,88 @@
+x-bounded-logs: &bounded-logs
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  agent:
+    build: .
+    logging: *bounded-logs
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-sqlite:////app/data/agent.db}
+      BRIDGE_TOKEN: ${BRIDGE_TOKEN:-dev-bridge-token-change-me}
+      API_TOKEN: ${API_TOKEN:-dev-api-token-change-me}
+      AGENT_PRODUCTION_MODE: ${AGENT_PRODUCTION_MODE:-false}
+      AGENT_OPERATOR_KEYS: ${AGENT_OPERATOR_KEYS:-}
+      AGENT_CONSOLE_URL: ${AGENT_CONSOLE_URL:-http://127.0.0.1:3100/}
+      EXECUTOR_MODE: claude_code_local
+      DISABLE_ANTHROPIC_API: "true"
+      UNATTENDED_MODE: "true"
+      AUTO_APPROVE: "true"
+      AUTO_DEPLOY_STAGING: ${AUTO_DEPLOY_STAGING:-false}
+      AUTO_DEPLOY_PRODUCTION: ${AUTO_DEPLOY_PRODUCTION:-false}
+      LIVING_SYSTEM_ENABLED: "false"
+      LEGACY_MISSION_ENABLED: "false"
+      LIVING_TICK_SECONDS: ${LIVING_TICK_SECONDS:-45}
+      WATCHDOG_ENABLED: "true"
+      WATCHDOG_PRODUCT_SERVICES: "false"
+      WATCHDOG_TICK_SECONDS: ${WATCHDOG_TICK_SECONDS:-60}
+      BRIDGE_PACKET_LEASE_MINUTES: ${BRIDGE_PACKET_LEASE_MINUTES:-45}
+      BRIDGE_PACKET_RECOVERIES: ${BRIDGE_PACKET_RECOVERIES:-2}
+      COMPANY_ENABLED: "true"
+      COMPANY_TICK_SECONDS: ${COMPANY_TICK_SECONDS:-8}
+      POWER_MODE: ${POWER_MODE:-true}
+      POWER_PARALLEL_GOALS: ${POWER_PARALLEL_GOALS:-3}
+      POWER_COLLAPSE_ROLES: "true"
+      POWER_BURST_ENABLED: "true"
+      POWER_BURST_SECONDS: ${POWER_BURST_SECONDS:-10}
+      POWER_PARALLEL_BURST: "true"
+      POWER_BRIDGE_WORKERS: ${POWER_BRIDGE_WORKERS:-2}
+      GCP_PROJECT_ID: ${GCP_PROJECT_ID:-}
+      GCP_REGION: ${GCP_REGION:-us-central1}
+      WORKSPACE_PATH: /workspace/repo/product
+      MISSION_PACK: cloudops-platform
+      ENABLE_SCHEDULER: ${ENABLE_SCHEDULER:-true}
+      MISSION_TICK_SECONDS: ${MISSION_TICK_SECONDS:-20}
+      DAILY_SPEND_CAP_USD: ${DAILY_SPEND_CAP_USD:-100}
+      PAUSE_WHEN_BRIDGE_OFFLINE: "true"
+      GIT_REMOTE_URL: ${GIT_REMOTE_URL:-}
+      GIT_BRANCH: ${GIT_BRANCH:-autodev/cloudops}
+      GIT_AUTO_COMMIT: "true"
+      GIT_AUTO_PUSH: "true"
+      CLOUDRUN_DEPLOY_SCRIPT: /workspace/repo/deploy/cloudrun/deploy.sh
+      CLOUD_RUN_RELEASE_CONFIG: ${CLOUD_RUN_RELEASE_CONFIG:-}
+      OPS_STAGING_HEALTH_URL: ${OPS_STAGING_HEALTH_URL:-}
+      OPS_RELEASE_RUNNER_TOKEN: ${OPS_RELEASE_RUNNER_TOKEN:-}
+      OPS_ALLOW_PROD_RELEASES: ${OPS_ALLOW_PROD_RELEASES:-false}
+      OPS_DISK_WATERMARK: ${OPS_DISK_WATERMARK:-0.85}
+      UPGRADE_RESEARCH_DAYS: ${UPGRADE_RESEARCH_DAYS:-7}
+    volumes:
+      - agent_data:/app/data
+      - ${AGENT_WORKSPACE_HOST:-../target-workspace}:/workspace/repo/product:ro
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
+    restart: unless-stopped
+
+  company-console:
+    build: ../company-console
+    logging: *bounded-logs
+    environment:
+      AGENT_URL: http://agent:8080
+    ports:
+      - "127.0.0.1:3100:3100"
+    depends_on:
+      agent:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  agent_data:

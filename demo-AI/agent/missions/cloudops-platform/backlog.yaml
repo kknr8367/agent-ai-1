@@ -1,0 +1,83 @@
+version: 6
+title: "CloudOps Phase 6 — Enterprise multi-cloud platform + AI company"
+description: >
+  Production multi-cloud platform: Account Hub → Prowler/FinOps/K8s/Inventory/Compliance →
+  independent dashboards + unified overview. AI Company (all roles) owns the product from
+  scratch/mid/prod via Claude Code on Windows ↔ GCP VM. Living upgrades one module at a time.
+  Pluggable agent registry for self-upgrade. Unattended. No Anthropic API.
+priority: 1
+
+tasks:
+  - id: P6-account-hub
+    title: "Harden Account Hub (tenant, auth methods, audit, hub overview)"
+    start_phase: implement
+    description: >
+      Ensure accounts-service supports tenant_id, short-lived auth_method enums, audit events,
+      and GET /hub/overview. Touch only product/accounts-service unless shared vault needs a fix.
+    acceptance:
+      - "GET /hub/overview returns total_accounts and by_provider"
+      - "Account create writes audit event"
+    requires_approval: false
+    max_attempts: 3
+
+  - id: P6-inventory-compliance
+    title: "Inventory + compliance adapters wired through orchestrator and results"
+    start_phase: implement
+    description: >
+      Domains inventory and compliance scan, persist, and appear in /results/latest and /overview.
+    acceptance:
+      - "ScanRequest accepts inventory and compliance"
+      - "results-api /overview includes inventory and compliance"
+    requires_approval: false
+    max_attempts: 3
+
+  - id: P6-dashboards
+    title: "Independent dashboards + unified overview UI"
+    start_phase: implement
+    description: >
+      Dashboards for overview, accounts, security, finops, k8s, inventory, compliance.
+    acceptance:
+      - "Routes exist under product/dashboards/app for all domains"
+    requires_approval: false
+    max_attempts: 2
+
+  - id: P6-company-roles
+    title: "Company org covers client success, sales, research, agent adopter"
+    start_phase: test
+    description: >
+      org.yaml pipeline includes go-to-market and agent_adopter; ingest seeds multi-cloud goals.
+    acceptance:
+      - "load_org pipeline_order includes client_success and agent_adopter"
+    requires_approval: false
+    max_attempts: 2
+
+  - id: P6-agent-registry
+    title: "Pluggable AI agent registry API"
+    start_phase: implement
+    description: >
+      GET /api/agents/registry and POST /api/agents/adopt/recommend; company console Agents page.
+    acceptance:
+      - "Registry lists claude_code_local as primary"
+    requires_approval: false
+    max_attempts: 2
+
+  - id: P6-e2e-smoke
+    title: "Keep product + agent smoke green"
+    start_phase: test
+    description: >
+      Run adapter tests and agent smoke. Heal only failing slice.
+    acceptance:
+      - "product adapter tests pass"
+      - "agent smoke passes"
+    requires_approval: false
+    max_attempts: 3
+
+  - id: P6-continuous
+    title: "Hand off to living + company POWER loops"
+    start_phase: done
+    description: >
+      Continuous evolution: research→slice→verify→rolling restart; company roles ship features.
+    acceptance:
+      - "Living and company enabled"
+    requires_approval: false
+    max_attempts: 1

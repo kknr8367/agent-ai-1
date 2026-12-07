@@ -1,0 +1,21 @@
+[Unit]
+Description=CloudOps Autodev Agent (docker compose)
+Documentation=file:///opt/cloudops/README.md
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/cloudops/agent
+EnvironmentFile=-/etc/cloudops/env
+ExecStart=/usr/bin/env LEGACY_MISSION_ENABLED=false LIVING_SYSTEM_ENABLED=false WATCHDOG_PRODUCT_SERVICES=false /usr/bin/docker compose --env-file /etc/cloudops/env up -d --build --wait --wait-timeout 180
+ExecStop=/usr/bin/docker compose --env-file /etc/cloudops/env down
+ExecReload=/usr/bin/env LEGACY_MISSION_ENABLED=false LIVING_SYSTEM_ENABLED=false WATCHDOG_PRODUCT_SERVICES=false /usr/bin/docker compose --env-file /etc/cloudops/env up -d --build --wait --wait-timeout 180
+TimeoutStartSec=0
+
+[Install]
+WantedBy=multi-user.target

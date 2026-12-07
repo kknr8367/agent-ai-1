@@ -1,0 +1,200 @@
+version: 2
+company_name: CloudOps AI Company
+tagline: End-to-end multi-cloud product company — Claude Code brain, GCP VM control plane
+
+# Primary delivery pipeline (engineering)
+roles:
+  - id: ceo
+    title: CEO
+    reports_to: null
+    track: leadership
+    responsibilities:
+      - Own multi-cloud platform vision (Account Hub → apps → overview)
+      - Set OKRs for security, FinOps, K8s, inventory, compliance
+      - Prioritize client onboarding vs platform depth
+    next_role: product_manager
+
+  - id: product_manager
+    title: Product Manager
+    reports_to: ceo
+    track: product
+    responsibilities:
+      - Translate PRD into epics for Account Hub + five dashboards
+      - Maintain roadmap and acceptance criteria
+      - Coordinate client onboarding requirements
+    next_role: eng_manager
+
+  - id: eng_manager
+    title: AI Engineering Manager
+    reports_to: product_manager
+    track: engineering
+    responsibilities:
+      - Slice work by microservice (accounts, scans, results, dashboards)
+      - Parallelize POWER goals safely
+      - Enforce zero-downtime rolling upgrades
+    next_role: tech_lead
+
+  - id: tech_lead
+    title: Tech Lead / Architect
+    reports_to: eng_manager
+    track: engineering
+    responsibilities:
+      - Design WIF/IAM/SP auth and adapter contracts
+      - Select OSS (Prowler, OpenCost, etc.) with SPDX licenses
+      - File-level plans for Claude Code
+    next_role: senior_dev
+
+  - id: senior_dev
+    title: Senior Full-Stack Developer
+    reports_to: tech_lead
+    track: engineering
+    responsibilities:
+      - Implement via Claude Code (Windows) — production quality
+      - Account Hub, adapters, APIs, dashboards
+      - Push autodev branch for VM pull
+    next_role: qa
+
+  - id: qa
+    title: QA Engineer
+    reports_to: eng_manager
+    track: quality
+    responsibilities:
+      - E2E: account create → scans → all dashboards
+      - Regression for adapters and vault
+    next_role: qc
+
+  - id: qa_automation
+    title: Website Automation Engineer
+    reports_to: eng_manager
+    track: quality
+    responsibilities:
+      - Execute fixed backend, build, and UI smoke checks at the exact published revision
+      - Report exit codes and durations; never substitute an AI verdict for observed checks
+    next_role: qc
+
+  - id: qc
+    title: QC / Release Gate
+    reports_to: eng_manager
+    track: quality
+    responsibilities:
+      - Verify PRD acceptance and policy
+      - Report release readiness from evidence; production promotion stays a separate operation
+    next_role: devops
+
+  - id: devops
+    title: DevOps / SRE
+    reports_to: eng_manager
+    track: platform
+    responsibilities:
+      - Rolling deploy Cloud Run / compose
+      - Health, metrics, audit logs
+    next_role: client_success
+
+  - id: soc_analyst
+    title: SOC Analyst
+    reports_to: eng_manager
+    track: defensive_security
+    responsibilities:
+      - Triage provided findings by severity, scope, and evidence
+      - Recommend containment and recovery; identify unverified assumptions
+    next_role: defensive_reviewer
+
+  - id: defensive_reviewer
+    title: Defensive Security Reviewer
+    reports_to: eng_manager
+    track: defensive_security
+    responsibilities:
+      - Review owned product code and configuration
+      - Describe remediation and evidence needed to validate fixes safely
+    next_role: null
+
+  - id: defensive_fix
+    title: Defensive Remediation Engineer
+    reports_to: eng_manager
+    track: defensive_security
+    responsibilities:
+      - Apply scoped defensive changes in the registered product
+      - Handoff to revision-pinned automation for regression verification
+    next_role: qa_automation
+
+  - id: continuous_dev
+    title: Continuous Delivery Engineer
+    reports_to: eng_manager
+    track: engineering
+    responsibilities:
+      - Implement one scoped maintenance improvement on the candidate branch
+      - Repair observed failures and hand off the new revision to automated QA
+    next_role: qa_automation
+
+  - id: client_success
+    title: Client Success / Onboarding
+    reports_to: ceo
+    track: go_to_market
+    responsibilities:
+      - Define cloud account onboarding checklist (AWS/Azure/GCP)
+      - Tenant isolation + least-privilege IAM guides
+      - Feed gaps back to product_manager
+    next_role: sales
+
+  - id: sales
+    title: Sales / GTM
+    reports_to: ceo
+    track: go_to_market
+    responsibilities:
+      - Position platform value (connect once, many apps)
+      - Draft LinkedIn / outbound messaging from research (no spam automation abuse)
+      - Capture feature asks as company goals
+    next_role: research
+
+  - id: research
+    title: Research / Competitive Intel
+    reports_to: ceo
+    track: research
+    responsibilities:
+      - Research multi-cloud security/FinOps/K8s tooling
+      - Recommend OSS adapters + licenses
+      - Propose living-system upgrade topics
+    next_role: agent_adopter
+
+  - id: agent_adopter
+    title: Agent Adopter / Platform Extender
+    reports_to: eng_manager
+    track: ai_platform
+    responsibilities:
+      - Compare candidate tools, licenses, and permissions with the existing backend
+      - Keep Claude Code as primary unless separately configured
+    next_role: ceo
+
+  - id: upgrade_planner
+    title: Upgrade Planning Engineer
+    reports_to: eng_manager
+    track: research
+    responsibilities:
+      - Turn market research into testable candidates with expected impact and rollback
+      - Never treat a web page as permission to install or change runtime tools
+    next_role: null
+
+pipeline_order:
+  - ceo
+  - product_manager
+  - eng_manager
+  - tech_lead
+  - senior_dev
+  - qa
+  - qc
+  - devops
+  - client_success
+  - sales
+  - research
+  - agent_adopter
+
+# Parallel specialty tracks (POWER MODE can spawn goals on these)
+specialty_tracks:
+  - client_onboarding
+  - security_hardening
+  - finops_depth
+  - k8s_ops
+  - inventory_discovery
+  - compliance
+  - gtm_sales
+  - agent_plugins

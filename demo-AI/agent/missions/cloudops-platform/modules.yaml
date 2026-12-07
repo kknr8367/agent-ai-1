@@ -1,0 +1,140 @@
+# Upgrade slices — ONE module per cycle. Never rewrite the whole app.
+version: 1
+rule: single_slice_zero_downtime
+
+modules:
+  - id: product-accounts
+    path: product/accounts-service
+    kind: product
+    health_url: http://127.0.0.1:8090/health
+    compose_service: accounts-service
+    research_topics:
+      - harden Fernet vault rotation
+      - add account delete soft-tombstone
+
+  - id: product-scans
+    path: product/scan-orchestrator
+    kind: product
+    health_url: http://127.0.0.1:8091/health
+    compose_service: scan-orchestrator
+    research_topics:
+      - add retry/backoff for adapter failures
+      - schedule refresh-all safely
+
+  - id: product-results
+    path: product/results-api
+    kind: product
+    health_url: http://127.0.0.1:8092/health
+    compose_service: results-api
+    research_topics:
+      - pagination for findings
+      - retention policy for old scans
+
+  - id: product-adapters-prowler
+    path: product/adapters/prowler
+    kind: library
+    health_url: null
+    compose_service: scan-orchestrator
+    research_topics:
+      - improve prowler JSON normalization
+      - multi-cloud check selection
+
+  - id: product-adapters-finops
+    path: product/adapters/finops
+    kind: library
+    health_url: null
+    compose_service: scan-orchestrator
+    research_topics:
+      - GCP billing adapter stub
+      - waste detection heuristics
+
+  - id: product-adapters-k8s
+    path: product/adapters/k8s
+    kind: library
+    health_url: null
+    compose_service: scan-orchestrator
+    research_topics:
+      - OpenCost merge improvements
+      - RBAC-safe inventory
+
+  - id: product-adapters-inventory
+    path: product/adapters/inventory
+    kind: library
+    health_url: null
+    compose_service: scan-orchestrator
+    research_topics:
+      - CloudQuery / Steampipe live discovery
+      - multi-region resource pagination
+
+  - id: product-adapters-compliance
+    path: product/adapters/compliance
+    kind: library
+    health_url: null
+    compose_service: scan-orchestrator
+    research_topics:
+      - merge Prowler compliance packs
+      - CIS/NIST score trending
+
+  - id: product-dashboards
+    path: product/dashboards
+    kind: product
+    health_url: http://127.0.0.1:3000
+    compose_service: dashboards
+    research_topics:
+      - empty-state UX
+      - live refresh indicators
+      - unified overview alert actions
+
+  - id: agent-registry
+    path: agent/app/services/agent_registry.py
+    kind: agent
+    health_url: http://127.0.0.1:8080/health
+    compose_service: agent
+    research_topics:
+      - thin OpenHands executor plugin
+      - adopt_when scoring improvements
+
+  - id: agent-orchestrator
+    path: agent/app/services/orchestrator.py
+    kind: agent
+    health_url: http://127.0.0.1:8080/health
+    compose_service: agent
+    research_topics:
+      - smarter task picking
+      - better self-heal prompts
+
+  - id: agent-living
+    path: agent/app/services/living_system.py
+    kind: agent
+    health_url: http://127.0.0.1:8080/health
+    compose_service: agent
+    research_topics:
+      - improve slice selection scoring
+      - safer rolling restart
+
+  - id: agent-bridge-api
+    path: agent/app/api/bridge.py
+    kind: agent
+    health_url: http://127.0.0.1:8080/health
+    compose_service: agent
+    research_topics:
+      - packet lease/timeout reclaim
+      - richer log indexing
+
+  - id: bridge-client
+    path: bridge/bridge_client.py
+    kind: bridge
+    health_url: null
+    compose_service: null
+    research_topics:
+      - Windows path robustness
+      - git conflict recovery
+
+  - id: deploy-cloudrun
+    path: deploy/cloudrun
+    kind: deploy
+    health_url: null
+    compose_service: null
+    research_topics:
+      - traffic splitting canary
+      - secret manager wiring
