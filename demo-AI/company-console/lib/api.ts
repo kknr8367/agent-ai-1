@@ -141,6 +141,7 @@ export type AgentDashboard = {
   queue: { queued: number; claimed: number };
   series: { date: string; completed: number; failed: number }[];
   spend?: { today_usd: number; cap_usd: number };
+  governance?: { unsupervised_production: boolean; auto_approve_low_risk: boolean; unattended_mode: boolean };
   blockers: AgentBlocker[];
   activity: AgentEvidence[];
   candidates: AgentEvidence[];

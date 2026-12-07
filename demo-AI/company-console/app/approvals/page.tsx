@@ -8,6 +8,7 @@ import {
   getToken,
   HIGH_STAKES_KINDS,
   listApprovals,
+  type AgentDashboard,
   type Approval,
   type OperatorIdentity,
 } from "@/lib/api";
@@ -19,18 +20,21 @@ function isHighStakes(kind: string): boolean {
 export default function ApprovalsPage() {
   const [rows, setRows] = useState<Approval[] | null>(null);
   const [identity, setIdentity] = useState<OperatorIdentity | null>(null);
+  const [unsupervised, setUnsupervised] = useState(false);
   const [busy, setBusy] = useState<number | null>(null);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
-    const [pending, account] = await Promise.all([
+    const [pending, account, dash] = await Promise.all([
       listApprovals(signal),
       companyFetch<OperatorIdentity>("/api/operations/identity", { signal }),
+      companyFetch<AgentDashboard>("/api/company/dashboard", { signal }),
     ]);
     if (signal?.aborted) return;
     setRows(pending);
     setIdentity(account);
+    setUnsupervised(Boolean(dash.governance?.unsupervised_production));
     setError("");
   }, []);
 
@@ -87,6 +91,9 @@ export default function ApprovalsPage() {
       <div className="hero-actions"><Link className="dashboard-cta" href="/">Mission Control</Link></div>
     </section>
 
+    {unsupervised && <p className="err" role="alert" style={{ fontWeight: 600 }}>
+      ⚠ Unsupervised production is ON — the agent is approving secrets, IAM and production deploys itself. This queue will usually be empty. Unset ALLOW_UNSUPERVISED_PRODUCTION to restore human review.
+    </p>}
     {error && <p className="err" role="alert">{error}</p>}
     {notice && <p className="muted" role="status">{notice}</p>}
     {!rows && <p className="muted"><Link className="inline-link" href="/">Set the operator credential in Mission Control</Link> to load approvals.</p>}

@@ -86,21 +86,27 @@ class PolicyEngine:
         return None
 
     def requires_human_for(self, kind: str) -> bool:
-        # High-blast-radius kinds always need a human, even under auto-approve.
+        settings = get_settings()
+        # Owner opt-in: fully unsupervised operation removes the human gate entirely.
+        if settings.allow_unsupervised_production:
+            return False
+        # Otherwise high-blast-radius kinds always need a human, even under auto-approve.
         if kind in ALWAYS_HUMAN_KINDS:
             return True
-        settings = get_settings()
         if settings.unattended_mode and settings.auto_approve:
             return False
         return kind in set(self.policy.get("require_human_approval", []))
 
     def auto_approvable(self, kind: str) -> bool:
-        """True only for genuinely low-risk gates the agent may clear on its own.
+        """Whether the agent may clear this gate without a human.
 
-        High-blast-radius kinds (secrets/IAM/prod deploy) and anything the policy
-        lists under require_human_approval (e.g. spend overrides) always wait for a
-        human — so low-risk autopilot never silently clears a production decision.
+        By default only genuinely low-risk gates qualify: high-blast-radius kinds
+        (secrets/IAM/prod deploy) and anything the policy lists under
+        require_human_approval (e.g. spend overrides) always wait for a human.
+        The owner opt-in ``allow_unsupervised_production`` removes that gate.
         """
+        if get_settings().allow_unsupervised_production:
+            return True
         if kind in ALWAYS_HUMAN_KINDS:
             return False
         return kind not in set(self.policy.get("require_human_approval", []))

@@ -168,6 +168,12 @@ export default function CommandPage() {
         </div>
       </section>
 
+      {dashboard?.governance?.unsupervised_production && (
+        <p className="err" role="alert" style={{ fontWeight: 600 }}>
+          ⚠ Unsupervised production is ON — the agent approves secrets, IAM and production deploys and ships them with no human review. Disable by unsetting ALLOW_UNSUPERVISED_PRODUCTION.
+        </p>
+      )}
+
       <section className="pulse" aria-label="Company status">
         <Link className="panel" href="/approvals" aria-label={`Pending approvals: ${pendingApprovals ?? "unknown"}`}><h2>Pending approvals</h2><strong data-status={pendingApprovals ? "blocked" : undefined}>{pendingApprovals ?? "—"}</strong></Link>
         <div className="panel"><h2>Claude Code bridge</h2><strong data-status={dashboard ? dashboard.health.bridge_ready ? "done" : "blocked" : undefined}>{dashboard ? dashboard.health.bridge_ready ? "Online" : "Offline" : "Unknown"}</strong></div>
