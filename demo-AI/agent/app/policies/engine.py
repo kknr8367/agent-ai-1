@@ -20,6 +20,14 @@ class PolicyViolation:
     requires_approval: bool = True
 
 
+# High-blast-radius actions on a production system. These always require a human,
+# regardless of unattended/auto-approve settings — a denylist of "never silently
+# automate this" that defense-in-depth keeps even if someone opts into autonomy.
+ALWAYS_HUMAN_KINDS: frozenset[str] = frozenset(
+    {"secrets", "iam", "deploy_prod", "dangerous_command"}
+)
+
+
 class PolicyEngine:
     def __init__(self, policy: dict[str, Any]):
         self.policy = policy
@@ -59,14 +67,14 @@ class PolicyEngine:
         return None
 
     def check_spend(self, current_usd: float, additional_usd: float = 0.0) -> PolicyViolation | None:
-        settings = get_settings()
         cap = self.daily_cap_usd()
         if current_usd + additional_usd > cap:
-            # Unattended Phase 3: log but do not hard-block the mission loop
+            # A spend cap that does not block is not a cap. Exceeding it always
+            # requires explicit approval, even in unattended mode.
             return PolicyViolation(
                 code="spend_cap",
                 message=f"Daily spend cap ${cap:.2f} would be exceeded (now ${current_usd:.2f}).",
-                requires_approval=not (settings.unattended_mode and settings.auto_approve),
+                requires_approval=True,
             )
         warn_at = float(self.policy.get("spend", {}).get("warn_at_usd", cap * 0.6))
         if current_usd + additional_usd >= warn_at:
@@ -78,6 +86,9 @@ class PolicyEngine:
         return None
 
     def requires_human_for(self, kind: str) -> bool:
+        # High-blast-radius kinds always need a human, even under auto-approve.
+        if kind in ALWAYS_HUMAN_KINDS:
+            return True
         settings = get_settings()
         if settings.unattended_mode and settings.auto_approve:
             return False

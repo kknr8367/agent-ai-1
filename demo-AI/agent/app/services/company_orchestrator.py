@@ -169,10 +169,17 @@ class CompanyOrchestrator:
             or (path / "product" / "ARCHITECTURE.md").exists()
             or (path / "ARCHITECTURE.md").exists()
         )
+        langs = meta.get("languages") or {}
+        lang_summary = ", ".join(f"{k} ({v})" for k, v in list(langs.items())[:6])
+        cg = (meta.get("codegraph") or {}).get("indexed")
         base_desc = (
             f"Product root: {path}\n"
             f"Modules: {', '.join(meta.get('top_dirs', [])[:12])}\n"
-            "Detect maturity (scratch / mid / production) and close gaps only — no full rewrite."
+            + (f"Languages: {lang_summary}\n" if lang_summary else "")
+            + (f"Manifests: {', '.join(meta.get('manifests', [])[:10])}\n" if meta.get("manifests") else "")
+            + (f"Repos detected: {meta.get('repo_count')}\n" if meta.get("repo_count") else "")
+            + ("CodeGraph index available — use `codegraph explore` for code reading.\n" if cg else "")
+            + "Detect maturity (scratch / mid / production) and close gaps only — no full rewrite."
         )
         if not is_cloudops:
             return [
@@ -248,18 +255,13 @@ class CompanyOrchestrator:
         ]
 
     def _index_codebase(self, root: Path) -> dict[str, Any]:
-        top = []
-        try:
-            top = sorted([p.name for p in root.iterdir() if not p.name.startswith(".")])[:30]
-        except Exception:  # noqa: BLE001
-            pass
-        readme = ""
-        for candidate in ("README.md", "readme.md", "PRD.md"):
-            f = root / candidate
-            if f.exists():
-                readme = f.read_text(encoding="utf-8", errors="ignore")[:3000]
-                break
-        return {"top_dirs": top, "readme_excerpt": readme, "file_count_est": len(top)}
+        # Delegates to the code-intelligence service: a real inventory of the
+        # checkout (languages, manifests, module map, repo count) plus CodeGraph
+        # availability, in place of a 30-directory-name scan. The returned dict
+        # is a superset of the legacy shape (top_dirs/readme_excerpt/file_count_est).
+        from .code_intelligence import index_codebase
+
+        return index_codebase(root)
 
     def tick(self, bridge_online: bool) -> dict[str, Any]:
         return self.tick_power(bridge_online, parallel=self.settings.power_mode)

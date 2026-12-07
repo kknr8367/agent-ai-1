@@ -1,0 +1,101 @@
+"""Phase 0 safety hardening + CodeGraph-backed code intelligence."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from app.config import Settings, get_settings
+from app.executors.claude_code_local import DEFAULT_CLAUDE_ARGS
+from app.policies.engine import ALWAYS_HUMAN_KINDS, PolicyEngine, get_policy_engine
+from app.services.code_intelligence import codegraph_available, index_codebase
+
+
+# --------------------------------------------------------------------------- safety
+
+def test_secure_defaults(monkeypatch: pytest.MonkeyPatch):
+    # Clear any ambient opt-in so we test the shipped defaults.
+    monkeypatch.delenv("UNATTENDED_MODE", raising=False)
+    monkeypatch.delenv("AUTO_APPROVE", raising=False)
+    s = Settings(_env_file=None)
+    assert s.unattended_mode is False
+    assert s.auto_approve is False
+
+
+def test_executor_never_skips_permissions_by_default():
+    assert "--dangerously-skip-permissions" not in DEFAULT_CLAUDE_ARGS
+    assert "--strict-mcp-config" in DEFAULT_CLAUDE_ARGS
+    assert "mcp__*" in DEFAULT_CLAUDE_ARGS  # MCP disabled by default
+
+
+def test_spend_cap_always_blocks_even_unattended():
+    eng = PolicyEngine({"spend": {"daily_cap_usd": 100.0}})
+    v = eng.check_spend(current_usd=250.0)
+    assert v is not None and v.code == "spend_cap"
+    assert v.requires_approval is True
+
+
+def test_high_stakes_kinds_always_need_a_human(monkeypatch: pytest.MonkeyPatch):
+    # Even if someone force-enables unattended auto-approve...
+    monkeypatch.setenv("UNATTENDED_MODE", "true")
+    monkeypatch.setenv("AUTO_APPROVE", "true")
+    get_settings.cache_clear()
+    try:
+        eng = PolicyEngine({"require_human_approval": []})
+        for kind in ("secrets", "iam", "deploy_prod", "dangerous_command"):
+            assert eng.requires_human_for(kind) is True, kind
+        assert set(ALWAYS_HUMAN_KINDS) <= {"secrets", "iam", "deploy_prod", "dangerous_command"}
+        # ...a benign kind is still auto-approved under opt-in autonomy.
+        assert eng.requires_human_for("general") is False
+    finally:
+        get_settings.cache_clear()
+
+
+def test_shipped_policy_is_secure():
+    eng = get_policy_engine.__wrapped__()  # bypass cache; read the real safety.yaml
+    assert eng.policy["git"]["require_pull_request"] is True
+    assert eng.policy["git"]["allow_push_to_main"] is False
+    assert eng.policy["auto_approve"]["enabled"] is False
+    assert eng.policy["require_human_approval"]  # non-empty
+    assert eng.policy["deploy"]["production_requires_approval"] is True
+
+
+# ------------------------------------------------------------------ code intelligence
+
+def test_index_codebase_builds_real_inventory(tmp_path: Path):
+    (tmp_path / "README.md").write_text("# Demo product\nHello.", encoding="utf-8")
+    (tmp_path / "service").mkdir()
+    (tmp_path / "service" / "main.py").write_text("print('x')\n", encoding="utf-8")
+    (tmp_path / "service" / "requirements.txt").write_text("fastapi\n", encoding="utf-8")
+    (tmp_path / "web").mkdir()
+    (tmp_path / "web" / "app.tsx").write_text("export const A = 1\n", encoding="utf-8")
+    (tmp_path / "web" / "package.json").write_text("{}", encoding="utf-8")
+    # Noise that must be pruned, not counted.
+    (tmp_path / "node_modules").mkdir()
+    (tmp_path / "node_modules" / "junk.js").write_text("x\n", encoding="utf-8")
+
+    meta = index_codebase(tmp_path)
+
+    # Legacy shape preserved.
+    assert set(meta) >= {"top_dirs", "readme_excerpt", "file_count_est"}
+    assert "service" in meta["top_dirs"] and "web" in meta["top_dirs"]
+    assert "Demo product" in meta["readme_excerpt"]
+
+    # Enriched intelligence.
+    assert meta["languages"].get("Python") == 1
+    assert meta["languages"].get("TypeScript") == 1
+    assert "requirements.txt" in meta["manifests"]
+    assert "package.json" in meta["manifests"]
+    assert meta["repo_count"] >= 2  # service/ and web/ each hold a manifest
+    assert "node_modules" not in {m["name"] for m in meta["modules"]}
+    assert meta["codegraph"]["indexed"] is False
+
+
+def test_codegraph_detection(tmp_path: Path):
+    assert codegraph_available(tmp_path) is False
+    (tmp_path / ".codegraph").mkdir()
+    assert codegraph_available(tmp_path) is True
+    meta = index_codebase(tmp_path)
+    assert meta["codegraph"]["indexed"] is True
+    assert "codegraph explore" in meta["codegraph"]["note"]

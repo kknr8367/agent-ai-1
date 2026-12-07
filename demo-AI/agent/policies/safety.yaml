@@ -1,18 +1,24 @@
-# Phase 3 unattended safety — still blocks blast-radius commands.
-# Auto-approve is enabled for deploy/spend gates; destructive shell stays forbidden.
+# Secure-by-default safety policy.
+# Autonomy is OPT-IN: the shipped posture keeps a human in the loop for
+# high-blast-radius actions and requires a reviewed pull request before any
+# change reaches production. Relax these only deliberately, per environment.
+#
+# NOTE: forbidden_shell_patterns is a backstop denylist, not the primary
+# control. The primary control is the executor's tool allowlist plus the
+# human-approval gates below — do not rely on regex alone.
 
-version: 2
-mode: unattended
+version: 3
+mode: supervised
 
 spend:
   daily_cap_usd: 100.0
   warn_at_usd: 60.0
-  require_approval_above_usd: 1000.0  # effectively disabled under unattended auto-approve
+  require_approval_above_usd: 1000.0  # exceeding the daily cap always blocks (see engine.check_spend)
 
 git:
-  require_pull_request: false
+  require_pull_request: true          # changes land only via a reviewed PR
   allow_force_push: false
-  allow_push_to_main: false
+  allow_push_to_main: false           # also enforce via branch protection at the Git host
   protected_branches:
     - main
     - master
@@ -35,24 +41,25 @@ forbidden_shell_patterns:
   - 'mkfs\.'
   - 'dd\s+if='
 
-# Unattended: these are auto-approved by the orchestrator when UNATTENDED_MODE=true
-require_human_approval: []
+# Actions that always require a human. These are ALSO enforced in code
+# (PolicyEngine.ALWAYS_HUMAN_KINDS) so they hold even if someone opts into
+# unattended auto-approve.
+require_human_approval:
+  - secrets
+  - iam
+  - deploy_prod
+  - spend_override
+  - dangerous_command
 
 auto_approve:
-  enabled: true
-  kinds:
-    - secrets
-    - iam
-    - deploy_prod
-    - spend_override
-    - dangerous_command
-    - general
+  enabled: false
+  kinds: []
 
 deploy:
-  staging_allowed_without_approval: true
-  production_requires_approval: false
-  production_requires_pr: false
-  unattended_production: true
+  staging_allowed_without_approval: false
+  production_requires_approval: true
+  production_requires_pr: true
+  unattended_production: false
 
 workspace:
   allow_paths:

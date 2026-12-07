@@ -54,8 +54,9 @@ def test_health(client: TestClient):
     assert body["brain"] == "claude_code_local"
     assert body["anthropic_api_disabled"] is True
     assert body["executor_mode"] == "claude_code_local"
-    assert body["unattended_mode"] is True
-    assert body["auto_approve"] is True
+    # Secure by default: autonomy is opt-in, not the shipped default.
+    assert body["unattended_mode"] is False
+    assert body["auto_approve"] is False
 
 
 def test_seed_and_checkpoint(client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

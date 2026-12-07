@@ -73,9 +73,12 @@ class Settings(BaseSettings):
     policies_path: str = "policies/safety.yaml"
     daily_spend_cap_usd: float = 250.0
 
-    # Unattended autopilot (Windows Server + GCP VM)
-    unattended_mode: bool = True
-    auto_approve: bool = True
+    # Unattended autopilot (Windows Server + GCP VM).
+    # Secure by default: autonomy is OPT-IN. Running unattended with blanket
+    # auto-approval on a production system (especially secrets/IAM/prod deploys)
+    # must be a deliberate choice set in .env, never the shipped default.
+    unattended_mode: bool = False
+    auto_approve: bool = False
     auto_deploy_staging: bool = False
     auto_deploy_production: bool = False
     gcp_project_id: str | None = None

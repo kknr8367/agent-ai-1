@@ -92,6 +92,32 @@ regression gates beyond that, and `done` explicitly means "outputs produced," no
 
 ---
 
+## 3b. Implemented in this branch (Phase 0 + start of Phase 1)
+
+The following landed on `add-demo-ai-project` (defaults are now **secure/opt-in**):
+
+- **Executor no longer skips permissions** — `DEFAULT_CLAUDE_ARGS` drops
+  `--dangerously-skip-permissions` for an explicit tool allowlist, MCP disabled,
+  `--permission-mode acceptEdits` (`agent/app/executors/claude_code_local.py`).
+- **Secure defaults** — `unattended_mode` and `auto_approve` now default to **false**
+  (`agent/app/config.py`, `.env.example`); autonomy is opt-in.
+- **Spend cap actually blocks** — exceeding the daily cap always requires approval
+  (`agent/app/policies/engine.py`).
+- **Always-human gate** — `secrets`, `iam`, `deploy_prod`, `dangerous_command` require a
+  human even if someone force-enables unattended auto-approve (`ALWAYS_HUMAN_KINDS`).
+- **PR-first policy** — `safety.yaml` set to `require_pull_request: true`,
+  `auto_approve.enabled: false`, prod requires approval + PR; packet prompt tells the
+  agent to open a reviewed PR and never push to protected branches / never self-merge.
+- **Real code intelligence + CodeGraph wiring** — new
+  `agent/app/services/code_intelligence.py` replaces the 30-dir scan with a language /
+  manifest / module-map / repo inventory and detects a `.codegraph/` index; the mission
+  packet and seeded goals now tell the agent to prefer `codegraph explore`.
+- **Tests** — `agent/tests/test_safety_and_intelligence.py` (7 tests) cover all of the
+  above. Suite: 38 passed, 5 skipped, 1 pre-existing Windows-only `fsync` failure.
+
+Still open: wiring `requires_human_for` into the live release path, sandboxed per-task
+credentials, and Phases 2–4 below.
+
 ## 4. Phased roadmap
 
 Effort is rough, in **engineer-weeks (ew)**, assuming 1–2 senior engineers. Treat as order-of-magnitude.

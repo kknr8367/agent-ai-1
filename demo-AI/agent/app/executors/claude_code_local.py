@@ -12,11 +12,23 @@ from ..models import WorkPacket
 from .base import ExecutionResult, Executor
 
 
+# Secure default: an explicit tool allowlist with MCP disabled, and NO
+# `--dangerously-skip-permissions`. In headless (`-p`) mode `acceptEdits` lets the
+# agent edit files without an interactive prompt, while any action that would
+# normally require approval (e.g. destructive Bash) is denied rather than
+# silently executed. Skipping permissions entirely bypasses Claude Code's own
+# guardrails and must never be the default on a production system.
 DEFAULT_CLAUDE_ARGS = [
     "-p",
     "--output-format",
     "text",
-    "--dangerously-skip-permissions",
+    "--allowedTools",
+    "Read,Glob,Grep,Edit,Write,Bash",
+    "--disallowedTools",
+    "mcp__*",
+    "--strict-mcp-config",
+    "--permission-mode",
+    "acceptEdits",
 ]
 
 
@@ -43,16 +55,24 @@ class ClaudeCodeLocalExecutor(Executor):
         git_instructions = (
             "- Inspect the supplied revision. Do not edit the checkout, commit, push or deploy.\n"
             if read_only
-            else f"- Work on branch `{branch}`. Leave changes for the bridge to commit and push.\n"
+            else (
+                f"- Work on branch `{branch}`. Leave changes for the bridge to commit and push.\n"
+                "- Changes reach production only through a pull request a human reviews. "
+                "Never push to main/master/prod, never merge your own PR, never auto-deploy.\n"
+            )
         )
         return (
             "# CloudOps Autodev — Claude Code mission packet\n"
             "You are Claude Code running on the developer's laptop.\n"
             "The orchestrator lives on a GCP VM and only talks to you via this bridge.\n"
             "Do NOT ask for Anthropic API keys. Use your local Claude Code subscription.\n\n"
+            "## Understanding the code\n"
+            "- If a `.codegraph/` index exists at the repo root, prefer `codegraph explore \"<symbols or question>\"` "
+            "to locate and read code: it returns the relevant symbols' source plus call paths, more accurately and "
+            "in fewer steps than grep/find.\n\n"
             f"## Git sync\n"
             f"{git_instructions}"
-            f"- Never force-push; never delete production resources\n\n"
+            f"- Never force-push; never delete production resources.\n\n"
             f"## Task\n{prompt}\n"
         )
 
