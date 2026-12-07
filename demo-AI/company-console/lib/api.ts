@@ -109,15 +109,26 @@ export function listApprovals(signal?: AbortSignal): Promise<Approval[]> {
   return companyFetch<Approval[]>("/api/approvals", { signal });
 }
 
+// Kinds where the agent is asking the human to supply a secret value.
+export const SECRET_ENTRY_KINDS = ["secrets", "iam"] as const;
+
 export function decideApproval(
   id: number,
   approved: boolean,
   decidedBy: string,
   note = "",
+  secret?: { name: string; value: string },
 ): Promise<Approval> {
+  const body: Record<string, unknown> = { approved, decided_by: decidedBy, note };
+  // The value is sent only to the agent (via the operator proxy); it is stored
+  // out-of-band server-side and never returned or logged. Never persist it here.
+  if (secret && secret.name.trim() && secret.value) {
+    body.secret_name = secret.name.trim();
+    body.secret_value = secret.value;
+  }
   return companyFetch<Approval>(`/api/approvals/${id}/decide`, {
     method: "POST",
-    body: JSON.stringify({ approved, decided_by: decidedBy, note }),
+    body: JSON.stringify(body),
   });
 }
 export type AgentBlocker = {

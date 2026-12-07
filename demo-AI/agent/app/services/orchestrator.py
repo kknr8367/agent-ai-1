@@ -534,10 +534,28 @@ class Orchestrator:
             job.status = JobStatus.running
         self.db.commit()
 
-    def approve(self, approval_id: int, approved: bool, decided_by: str, note: str = "") -> Approval | None:
+    def approve(
+        self,
+        approval_id: int,
+        approved: bool,
+        decided_by: str,
+        note: str = "",
+        secret_name: str | None = None,
+        secret_value: str | None = None,
+    ) -> Approval | None:
         approval = self.db.get(Approval, approval_id)
         if not approval:
             return None
+        # An operator-supplied secret is stored out-of-band; the approval keeps
+        # only a redacted reference. The raw value never touches details/logs.
+        if approved and secret_name and secret_value:
+            from .secrets_store import store_secret
+
+            ref = store_secret(secret_name, secret_value)
+            approval.details = (approval.details or "") + (
+                f"\nSecret '{ref['name']}' provided by {decided_by} "
+                f"(sha256:{ref['fingerprint']}, {ref['length']} chars)"
+            )
         approval.status = "approved" if approved else "rejected"
         approval.decided_by = decided_by
         approval.decided_at = utcnow()

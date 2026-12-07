@@ -8,6 +8,7 @@ import {
   getToken,
   HIGH_STAKES_KINDS,
   listApprovals,
+  SECRET_ENTRY_KINDS,
   type AgentDashboard,
   type Approval,
   type OperatorIdentity,
@@ -17,6 +18,14 @@ function isHighStakes(kind: string): boolean {
   return (HIGH_STAKES_KINDS as readonly string[]).includes(kind);
 }
 
+// The agent raises these when it needs a credential it is not allowed to invent
+// or fetch itself; the human supplies the value here.
+function needsSecret(kind: string): boolean {
+  return (SECRET_ENTRY_KINDS as readonly string[]).includes(kind);
+}
+
+type SecretDraft = { name: string; value: string };
+
 export default function ApprovalsPage() {
   const [rows, setRows] = useState<Approval[] | null>(null);
   const [identity, setIdentity] = useState<OperatorIdentity | null>(null);
@@ -24,6 +33,16 @@ export default function ApprovalsPage() {
   const [busy, setBusy] = useState<number | null>(null);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  // Secret drafts live only in component state and are cleared the moment a
+  // decision is sent. They are never written to storage or logged.
+  const [secrets, setSecrets] = useState<Record<number, SecretDraft>>({});
+
+  function setSecretField(id: number, patch: Partial<SecretDraft>) {
+    setSecrets((prev) => {
+      const current = prev[id] ?? { name: "", value: "" };
+      return { ...prev, [id]: { ...current, ...patch } };
+    });
+  }
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
     const [pending, account, dash] = await Promise.all([
@@ -65,10 +84,24 @@ export default function ApprovalsPage() {
 
   async function decide(row: Approval, approved: boolean) {
     if (busy !== null || !canDecide(row.kind)) return;
+    const draft = secrets[row.id];
+    if (approved && needsSecret(row.kind) && (!draft?.name.trim() || !draft?.value)) {
+      setError(`Enter the secret name and value the agent asked for before approving #${row.id}.`);
+      return;
+    }
     setBusy(row.id); setError(""); setNotice("");
     try {
-      await decideApproval(row.id, approved, identity?.name || "operator");
-      setNotice(`Approval #${row.id} ${approved ? "approved" : "rejected"}.`);
+      const secret = approved && needsSecret(row.kind) && draft?.name.trim() && draft?.value
+        ? { name: draft.name, value: draft.value }
+        : undefined;
+      await decideApproval(row.id, approved, identity?.name || "operator", "", secret);
+      // Drop the secret from memory immediately; it never persists in the console.
+      setSecrets((prev) => { const next = { ...prev }; delete next[row.id]; return next; });
+      setNotice(
+        secret
+          ? `Approval #${row.id} approved and secret "${secret.name}" handed to the agent.`
+          : `Approval #${row.id} ${approved ? "approved" : "rejected"}.`,
+      );
       await refresh();
     } catch (e) {
       setError((e as Error).message);
@@ -120,6 +153,30 @@ export default function ApprovalsPage() {
               {row.task_id ? ` · task #${row.task_id}` : ""}
               {highStakes ? " · requires a release manager" : ""}
             </p>
+            {needsSecret(row.kind) && allowed && <div className="secret-entry">
+              <label className="muted" htmlFor={`secret-name-${row.id}`}>
+                Enter the secret the agent asked for. It is handed to the agent and stored server-side —
+                it is never shown again here, returned by the API, or written to logs.
+              </label>
+              <div className="hero-actions">
+                <input
+                  id={`secret-name-${row.id}`}
+                  placeholder="Name (e.g. DATABASE_URL)"
+                  autoComplete="off"
+                  value={secrets[row.id]?.name ?? ""}
+                  disabled={busy !== null}
+                  onChange={(e) => setSecretField(row.id, { name: e.target.value })}
+                />
+                <input
+                  type="password"
+                  placeholder="Secret value"
+                  autoComplete="off"
+                  value={secrets[row.id]?.value ?? ""}
+                  disabled={busy !== null}
+                  onChange={(e) => setSecretField(row.id, { value: e.target.value })}
+                />
+              </div>
+            </div>}
             <div className="hero-actions">
               <button disabled={!allowed || busy !== null} onClick={() => void decide(row, true)}>Approve #{row.id}</button>
               <button className="secondary" disabled={!allowed || busy !== null} onClick={() => void decide(row, false)}>Reject</button>

@@ -13,3 +13,7 @@ demo-AI/.venv/
 **/node_modules/
 **/.next/
 *.tsbuildinfo
+
+# Operator-supplied secrets captured via the Approvals UI (never commit values)
+**/operator_secrets.json
+**/data/operator_secrets.json

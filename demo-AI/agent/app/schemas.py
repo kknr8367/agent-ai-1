@@ -89,6 +89,12 @@ class ApprovalDecision(BaseModel):
     approved: bool
     decided_by: str = "human"
     note: str = ""
+    # When approving a secrets/IAM gate the human can supply the value the agent
+    # asked for. It is stored out-of-band (services.secrets_store) and is NEVER
+    # returned by the API or written to logs / approval details. repr=False keeps
+    # the value out of any accidental model repr or traceback.
+    secret_name: str | None = None
+    secret_value: str | None = Field(default=None, repr=False)
 
 
 class ApprovalOut(BaseModel):

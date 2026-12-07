@@ -42,7 +42,14 @@ def create_approval(body: ApprovalCreate, db: Session = Depends(get_db)) -> Appr
 @router.post("/{approval_id}/decide", response_model=ApprovalOut)
 def decide(approval_id: int, body: ApprovalDecision, db: Session = Depends(get_db)) -> Approval:
     orch = Orchestrator(db)
-    row = orch.approve(approval_id, body.approved, body.decided_by, body.note)
+    row = orch.approve(
+        approval_id,
+        body.approved,
+        body.decided_by,
+        body.note,
+        secret_name=body.secret_name,
+        secret_value=body.secret_value,
+    )
     if not row:
         raise HTTPException(404, "Approval not found")
     return row

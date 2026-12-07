@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import pytest
@@ -96,6 +97,59 @@ def test_decide_missing_is_404(client: TestClient):
 
 def test_approvals_require_auth(client: TestClient):
     assert client.get("/api/approvals").status_code == 401
+
+
+def test_secret_entry_is_stored_out_of_band_and_never_leaks(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+):
+    from app.services import secrets_store
+
+    aid = _create(client, "secrets", "Provide production DB password")
+    secret_value = "sup3r-s3cret-ROTATED-value-9f2c"
+
+    with caplog.at_level(logging.DEBUG):
+        decided = client.post(
+            f"/api/approvals/{aid}/decide",
+            headers=HEADERS,
+            json={
+                "approved": True,
+                "decided_by": "release-manager",
+                "secret_name": "PROD_DB_PASSWORD",
+                "secret_value": secret_value,
+            },
+        )
+    assert decided.status_code == 200, decided.text
+    body = decided.json()
+
+    # The decision succeeded and the approval carries only a redacted reference.
+    assert body["status"] == "approved"
+    assert secret_value not in body["details"]
+    assert "PROD_DB_PASSWORD" in body["details"]
+    assert "sha256:" in body["details"]
+
+    # The value must not come back through ANY approvals read.
+    for row in client.get("/api/approvals?status=approved", headers=HEADERS).json():
+        assert secret_value not in str(row)
+
+    # It must not have been logged (audit log, uvicorn, anything).
+    assert secret_value not in caplog.text
+
+    # But the agent can retrieve it out-of-band from the local store.
+    assert secrets_store.get_secret("PROD_DB_PASSWORD") == secret_value
+    ref = secrets_store.secret_ref("PROD_DB_PASSWORD")
+    assert ref is not None and "value" not in ref and ref["length"] == len(secret_value)
+
+
+def test_rejecting_a_secret_gate_stores_nothing(client: TestClient):
+    from app.services import secrets_store
+
+    aid = _create(client, "secrets", "Provide an API key")
+    client.post(
+        f"/api/approvals/{aid}/decide",
+        headers=HEADERS,
+        json={"approved": False, "decided_by": "operator", "secret_name": "X", "secret_value": "y"},
+    )
+    assert secrets_store.get_secret("X") is None
 
 
 def test_low_risk_autopilot_clears_general_but_not_high_stakes(client: TestClient, monkeypatch):
