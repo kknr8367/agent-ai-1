@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { companyFetch } from "@/lib/api";
+import { companyFetch, type CodeIntelligence } from "@/lib/api";
 
 type Product = {
   id: number;
@@ -11,7 +11,14 @@ type Product = {
   status: string;
   git_url: string;
   description?: string;
+  code?: CodeIntelligence;
 };
+
+function topLanguages(code?: CodeIntelligence): string {
+  const langs = code?.languages ?? {};
+  const entries = Object.entries(langs).sort((a, b) => b[1] - a[1]).slice(0, 3);
+  return entries.map(([name, count]) => `${name} · ${count}`).join(", ");
+}
 
 export default function ProductsPage() {
   const [products, setProducts] = useState<Product[]>([]);
@@ -87,6 +94,7 @@ export default function ProductsPage() {
               <th>Name</th>
               <th>Path</th>
               <th>Status</th>
+              <th>Code intelligence</th>
             </tr>
           </thead>
           <tbody>
@@ -102,11 +110,28 @@ export default function ProductsPage() {
                 <td>
                   <span className="pill">{p.status}</span>
                 </td>
+                <td>
+                  {p.code ? (
+                    <>
+                      <div>{topLanguages(p.code) || <span className="muted">No source detected</span>}</div>
+                      <div className="muted">
+                        {typeof p.code.repo_count === "number" ? `${p.code.repo_count} repo(s)` : "—"}
+                        {p.code.manifests.length ? ` · ${p.code.manifests.length} manifest(s)` : ""}
+                        {" · "}
+                        <span className="pill" data-status={p.code.codegraph ? "done" : undefined}>
+                          {p.code.codegraph ? "CodeGraph indexed" : "No CodeGraph index"}
+                        </span>
+                      </div>
+                    </>
+                  ) : (
+                    <span className="muted">Not indexed yet</span>
+                  )}
+                </td>
               </tr>
             ))}
             {!products.length ? (
               <tr>
-                <td colSpan={3} className="muted">
+                <td colSpan={4} className="muted">
                   No products yet.
                 </td>
               </tr>

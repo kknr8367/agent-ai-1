@@ -175,6 +175,7 @@ export default function CommandPage() {
         <div className="panel"><h2>Blocked goals</h2><strong data-status={dashboard?.goals.blocked ? "blocked" : undefined}>{dashboard ? dashboard.goals.blocked ?? 0 : "—"}</strong></div>
         <div className="panel"><h2>Completed goals</h2><strong>{dashboard ? dashboard.goals.done ?? 0 : "—"}</strong></div>
         <div className="panel"><h2>Active products</h2><strong>{dashboard?.active_products ?? "—"}</strong></div>
+        <div className="panel"><h2>Daily spend</h2><strong data-status={dashboard?.spend && dashboard.spend.today_usd > dashboard.spend.cap_usd ? "blocked" : undefined}>{dashboard?.spend ? `$${dashboard.spend.today_usd.toFixed(2)} / $${dashboard.spend.cap_usd.toFixed(0)}` : "—"}</strong></div>
       </section>
 
       <details className="panel" open={!data ? true : undefined}>

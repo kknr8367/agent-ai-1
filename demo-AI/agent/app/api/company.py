@@ -97,7 +97,13 @@ def overview(db: Session = Depends(get_db)) -> dict[str, Any]:
 
 @router.get("/dashboard")
 def dashboard(db: Session = Depends(get_db), blocker_offset: int = Query(0, ge=0, le=1_000_000)) -> dict:
-    return dashboard_snapshot(db, get_settings(), blocker_offset=blocker_offset)
+    settings = get_settings()
+    snap = dashboard_snapshot(db, settings, blocker_offset=blocker_offset)
+    snap["spend"] = {
+        "today_usd": round(Orchestrator(db).daily_spend(), 2),
+        "cap_usd": settings.daily_spend_cap_usd,
+    }
+    return snap
 
 
 @router.get("/org")

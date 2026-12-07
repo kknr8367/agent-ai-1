@@ -73,6 +73,12 @@ class CompanyOrchestrator:
                     "root_path": p.root_path,
                     "status": p.status,
                     "git_url": p.git_url,
+                    "code": {
+                        "languages": (p.meta or {}).get("languages", {}),
+                        "manifests": (p.meta or {}).get("manifests", []),
+                        "repo_count": (p.meta or {}).get("repo_count"),
+                        "codegraph": bool(((p.meta or {}).get("codegraph") or {}).get("indexed")),
+                    },
                 }
                 for p in products
             ],

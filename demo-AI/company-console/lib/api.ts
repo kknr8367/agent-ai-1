@@ -26,6 +26,13 @@ export async function companyFetch<T>(path: string, init: RequestInit = {}): Pro
   return res.json() as Promise<T>;
 }
 
+export type CodeIntelligence = {
+  languages: Record<string, number>;
+  manifests: string[];
+  repo_count?: number | null;
+  codegraph: boolean;
+};
+
 export type Overview = {
   company: string;
   tagline: string;
@@ -39,6 +46,7 @@ export type Overview = {
     root_path: string;
     status: string;
     git_url: string;
+    code?: CodeIntelligence;
   }>;
   goals: Array<{
     id: number;
@@ -132,6 +140,7 @@ export type AgentDashboard = {
   goals: Record<string, number>;
   queue: { queued: number; claimed: number };
   series: { date: string; completed: number; failed: number }[];
+  spend?: { today_usd: number; cap_usd: number };
   blockers: AgentBlocker[];
   activity: AgentEvidence[];
   candidates: AgentEvidence[];

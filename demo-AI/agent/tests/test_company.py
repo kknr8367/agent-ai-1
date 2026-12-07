@@ -75,6 +75,17 @@ def test_org_and_ingest(client: TestClient, tmp_path: Path):
     assert ov.status_code == 200
     assert len(ov.json()["products"]) >= 1
     assert len(ov.json()["goals"]) >= 1
+    # Code intelligence is surfaced per product.
+    code = ov.json()["products"][0]["code"]
+    assert set(code) >= {"languages", "manifests", "repo_count", "codegraph"}
+    assert code["codegraph"] is False  # no .codegraph/ index in the fixture
+
+    # Dashboard surfaces daily spend vs cap for the UI.
+    dash = client.get("/api/company/dashboard", headers=headers)
+    assert dash.status_code == 200
+    spend = dash.json()["spend"]
+    assert spend["today_usd"] == 0.0
+    assert spend["cap_usd"] > 0
 
     tick = client.post("/api/company/tick", headers=headers)
     assert tick.status_code == 200
