@@ -11,7 +11,12 @@ without the dependency present.
 from __future__ import annotations
 
 import os
+import time
 from typing import Any
+
+# Transient statuses worth retrying: shared-pool rate limits and upstream blips.
+_RETRY_STATUS = {429, 500, 502, 503, 529}
+_MAX_RETRIES = int(os.environ.get("LLM_MAX_RETRIES", "4"))
 
 
 class ProviderError(RuntimeError):
@@ -53,7 +58,16 @@ class LLMProvider:
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
-        resp = self._http.post("/chat/completions", json=payload)
+        for attempt in range(_MAX_RETRIES + 1):
+            resp = self._http.post("/chat/completions", json=payload)
+            if resp.status_code not in _RETRY_STATUS or attempt == _MAX_RETRIES:
+                break
+            # Honor Retry-After when present, else exponential backoff (1,2,4,8s).
+            try:
+                delay = float(resp.headers.get("retry-after", ""))
+            except ValueError:
+                delay = 2.0 ** attempt
+            time.sleep(min(delay, 30.0))
         if resp.status_code >= 400:
             raise ProviderError(f"provider HTTP {resp.status_code}: {resp.text[:500]}")
         try:

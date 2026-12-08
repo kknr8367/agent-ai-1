@@ -110,6 +110,49 @@ def test_missing_env_is_a_clean_config_error(tmp_path, monkeypatch):
     assert out["artifacts"].get("config_error") is True
 
 
+class _Resp:
+    def __init__(self, status, body):
+        self.status_code = status
+        self.headers = {}
+        self._body = body
+        self.text = json.dumps(body)
+
+    def json(self):
+        return self._body
+
+
+def test_chat_retries_on_429_then_succeeds(monkeypatch):
+    from bridge.providers import LLMProvider
+    monkeypatch.setattr("bridge.providers.time.sleep", lambda *_: None)
+    p = LLMProvider(base_url="https://x/v1", api_key="k", model="m")
+    seq = [_Resp(429, {"error": "rate"}), _Resp(429, {"error": "rate"}),
+           _Resp(200, {"choices": [{"message": {"content": "OK"}}]})]
+    calls = {"n": 0}
+
+    def fake_post(_path, json):
+        r = seq[calls["n"]]
+        calls["n"] += 1
+        return r
+
+    p._http.post = fake_post
+    out = p.chat([{"role": "user", "content": "hi"}], tools=[])
+    assert out["choices"][0]["message"]["content"] == "OK"
+    assert calls["n"] == 3  # two 429s retried, third succeeded
+    p.close()
+
+
+def test_chat_gives_up_after_max_retries(monkeypatch):
+    from bridge.providers import LLMProvider
+    monkeypatch.setattr("bridge.providers.time.sleep", lambda *_: None)
+    monkeypatch.setattr("bridge.providers._MAX_RETRIES", 2)
+    p = LLMProvider(base_url="https://x/v1", api_key="k", model="m")
+    p._http.post = lambda _path, json: _Resp(429, {"error": "rate"})
+    with pytest.raises(ProviderError) as e:
+        p.chat([{"role": "user", "content": "hi"}], tools=[])
+    assert "429" in str(e.value)
+    p.close()
+
+
 def test_from_env_requires_all_three(monkeypatch):
     monkeypatch.delenv("LLM_API_KEY", raising=False)
     monkeypatch.setenv("LLM_BASE_URL", "https://x/v1")
