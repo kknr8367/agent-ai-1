@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from . import __version__
-from .api import agents, approvals, bridge, company, health, jobs, living, operations, power
+from .api import agents, approvals, bridge, company, health, jobs, living, operations, power, providers
 from .auth import log_operator_write, validate_operator_config
 from .config import get_settings
 from .db import SessionLocal, init_db
@@ -81,6 +81,7 @@ app.include_router(living.router)
 app.include_router(company.router)
 app.include_router(power.router)
 app.include_router(agents.router)
+app.include_router(providers.router)
 app.include_router(operations.router)
 app.include_router(operations.runner)
 

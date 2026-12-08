@@ -59,6 +59,15 @@ def test_health(client: TestClient):
     assert body["auto_approve"] is False
 
 
+def test_provider_status_keeps_operator_and_model_credentials_separate(client: TestClient):
+    response = client.get("/api/providers", headers={"Authorization": "Bearer test-api"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["operator_auth_separate"] is True
+    assert body["openrouter"]["configured"] is False
+    assert "api_key" not in str(body).lower()
+
+
 def test_seed_and_checkpoint(client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     headers = {"Authorization": "Bearer test-api"}
     r = client.post("/api/mission/seed", headers=headers)

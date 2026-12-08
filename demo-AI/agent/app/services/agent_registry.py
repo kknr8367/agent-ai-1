@@ -48,12 +48,15 @@ def adopt_candidate(need: str) -> dict[str, Any] | None:
 
 def registry_overview() -> dict[str, Any]:
     reg = load_registry()
+    from ..config import get_settings
+
+    primary = "openrouter_hybrid" if get_settings().openrouter_enabled else reg.get("primary")
     return {
-        "primary": reg.get("primary"),
+        "primary": primary,
         "adoption_policy": reg.get("adoption_policy") or [],
         "agents": list_agents(),
         "self_upgrade": {
             "enabled": False,
-            "note": "This catalog recommends candidates; it does not install or activate another executor.",
+            "note": "OpenRouter can provide reasoning across model vendors; repository changes still require the restricted Claude Code worker.",
         },
     }

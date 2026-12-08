@@ -24,6 +24,9 @@ from ..models import (
     utcnow,
 )
 from ..executors.claude_code_local import ClaudeCodeLocalExecutor
+from ..executors.openrouter import OpenRouterExecutor, openrouter_configured
+from ..executors.base import ExecutionResult
+from .orchestrator import _run_async
 from .company_org import load_org, next_role, role_prompt
 from .company_workflows import MAX_FAILURES, MODES, QUALITY_CHECKS, ROLE_BRIEFS, WORKFLOWS, following_role
 from .product_autopilot import WORKFLOW as AUTOPILOT_WORKFLOW, schedule as schedule_autopilot
@@ -319,20 +322,22 @@ class CompanyOrchestrator:
             )
             if inflight:
                 actions.append(self._drive_work_item(inflight, product, bridge_online))
-            elif bridge_online:
-                actions.append(self._start_role_step(product, goal, goal.current_role or "ceo"))
+            elif bridge_online or openrouter_configured():
+                actions.append(self._start_role_step(
+                    product, goal, goal.current_role or "ceo", bridge_online=bridge_online,
+                ))
             else:
                 actions.append({"acted": False, "reason": "waiting for Windows Claude Code bridge"})
 
         return {
             "acted": any(a.get("acted") for a in actions if isinstance(a, dict)) or bool(applied),
-            "reason": "company workflows advanced" if bridge_online else "Windows bridge offline",
+            "reason": "company workflows advanced" if any(a.get("acted") for a in actions) else "Windows bridge offline",
             "actions": actions[:20],
             "goals": len(goals),
         }
 
     def _start_role_step(
-        self, product: Product, goal: CompanyGoal, role: str
+        self, product: Product, goal: CompanyGoal, role: str, *, bridge_online: bool
     ) -> dict[str, Any]:
         previous = (
             self.db.query(CompanyWorkItem)
@@ -370,7 +375,7 @@ class CompanyOrchestrator:
         )
         self.db.add(item)
         self.db.flush()
-        return self._drive_work_item(item, product, True)
+        return self._drive_work_item(item, product, bridge_online)
 
     def _drive_work_item(
         self,
@@ -379,8 +384,15 @@ class CompanyOrchestrator:
         bridge_online: bool,
     ) -> dict[str, Any]:
         role = item.role
+        mode = MODES.get(role, "report")
         if item.task_id:
             return {"acted": False, "reason": f"{role} packet in flight", "work_item_id": item.id}
+        if mode == "report" and openrouter_configured():
+            task = self._enqueue_openrouter(item, product)
+            item.task_id = task.id
+            item.status = "running"
+            self.db.commit()
+            return {"acted": True, "reason": f"OpenRouter reasoning for {role}", "task_id": task.id}
         if not bridge_online:
             return {"acted": False, "reason": "waiting for Windows Claude Code bridge"}
         try:
@@ -399,6 +411,55 @@ class CompanyOrchestrator:
         item.status = "running"
         self.db.commit()
         return {"acted": True, "reason": f"enqueued Claude Code for {role}", "task_id": task.id}
+
+    def _enqueue_openrouter(self, item: CompanyWorkItem, product: Product) -> Task:
+        """Run a report role now and persist a normal completed packet for the workflow."""
+        job = self._company_job()
+        task = Task(
+            job_id=job.id,
+            backlog_id=f"co-{item.id}",
+            title=item.title,
+            prompt=item.prompt,
+            phase=TaskPhase.plan,
+            status=TaskStatus.running,
+            requires_approval=False,
+            max_attempts=5,
+            checkpoint={"company": True, "work_item_id": item.id, "role": item.role, "mode": "report"},
+            started_at=utcnow(),
+            executor="openrouter",
+        )
+        self.db.add(task)
+        self.db.flush()
+        result: ExecutionResult = _run_async(OpenRouterExecutor().run(
+            item.prompt,
+            cwd=product.root_path,
+            task_id=task.id,
+            meta={"title": item.title},
+        ))
+        packet = WorkPacket(
+            task_id=task.id,
+            status="done",
+            payload={"mode": "report", "protocol": 2, "phase": item.role, "title": item.title},
+            result={
+                "success": result.success,
+                "stdout": result.output,
+                "stderr": result.error,
+                "exit_code": result.exit_code,
+                "artifacts": result.artifacts,
+            },
+        )
+        self.db.add(packet)
+        if result.cost_usd > 0:
+            from ..models import SpendLedger
+            from datetime import datetime, timezone
+
+            self.db.add(SpendLedger(
+                day=datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+                amount_usd=result.cost_usd,
+                note=f"openrouter:{item.role}",
+                task_id=task.id,
+            ))
+        return task
 
     def _company_job(self) -> Job:
         job = (

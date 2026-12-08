@@ -38,6 +38,11 @@ Grant the VM workload identity access only to the agent-owned Secret Manager
 namespace. Do not mount service-account keys. Production startup rejects the
 local JSON secret backend.
 
+If OpenRouter reasoning is enabled, store the rotated credential under the
+`OPENROUTER_SECRET_NAME` secret (default `openrouter-api-key`) and grant only
+`secretAccessor` on that one secret. The Mission Control operator credential is
+separate and must never be reused as a model-provider key.
+
 Use a Supabase direct connection for migrations and backups, or session-pooler
 port 5432 for this persistent VM. Transaction-pooler port 6543 is supported by
 setting `DATABASE_POOL_MODE=transaction`, which disables prepared statements as

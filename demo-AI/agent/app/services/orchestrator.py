@@ -11,7 +11,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
-from ..executors import ClaudeCodeLocalExecutor, ShellExecutor
+from ..executors import ClaudeCodeLocalExecutor, OpenRouterExecutor, ShellExecutor
 from ..executors.base import ExecutionResult
 from ..models import (
     Approval,
@@ -71,8 +71,9 @@ class Orchestrator:
     # --- executor selection -----------------------------------------------------
 
     def choose_executor(self, task: Task) -> tuple[str, Any]:
-        """Production brain is ALWAYS laptop Claude Code. Anthropic API is disabled."""
-        _ = task
+        """Use OpenRouter for reasoning phases and Claude Code for repository work."""
+        if self.settings.openrouter_enabled and task.phase in {TaskPhase.spec, TaskPhase.plan}:
+            return "openrouter", OpenRouterExecutor()
         online = self.bridge_online()
         if not self.settings.disable_anthropic_api:
             logger.warning(
@@ -148,7 +149,7 @@ class Orchestrator:
 
         online = self.bridge_online()
         name, executor = self.choose_executor(task)
-        if not online and self.settings.pause_when_bridge_offline:
+        if name == "claude_code_local" and not online and self.settings.pause_when_bridge_offline:
             task.status = TaskStatus.paused
             save_checkpoint(
                 self.db,
@@ -156,7 +157,7 @@ class Orchestrator:
                 state={"paused_reason": "bridge_offline", "brain": "claude_code_local"},
                 message="Paused — start Windows Server Claude Code bridge → GCP VM",
             )
-            summary["reason"] = "Windows Claude Code bridge offline; paused (no API)"
+            summary["reason"] = "Windows Claude Code bridge offline; repository work paused"
             summary["task_id"] = task.id
             return summary
 

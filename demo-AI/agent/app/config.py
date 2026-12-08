@@ -46,6 +46,16 @@ class Settings(BaseSettings):
     anthropic_api_key: str | None = None
     anthropic_model: str = "unused-claude-code-only"
 
+    # Optional OpenRouter reasoning layer. It handles planning/report roles;
+    # code-writing and repository verification stay on the sandboxed bridge.
+    openrouter_enabled: bool = False
+    openrouter_api_key: str = Field(default="", repr=False)
+    openrouter_secret_name: str = "openrouter-api-key"
+    openrouter_model: str = "openrouter/auto"
+    openrouter_fallback_models: str = ""
+    openrouter_timeout_seconds: int = Field(default=90, ge=10, le=300)
+    openrouter_max_tokens: int = Field(default=3000, ge=64, le=16000)
+
     @field_validator("executor_mode", mode="before")
     @classmethod
     def _force_claude_code(cls, v: Any) -> str:

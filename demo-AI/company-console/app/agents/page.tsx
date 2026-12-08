@@ -18,16 +18,45 @@ type Registry = {
   self_upgrade?: { enabled?: boolean; note?: string };
 };
 
+type Providers = {
+  openrouter: {
+    enabled: boolean;
+    configured: boolean;
+    model: string;
+    fallbacks: string[];
+    role: string;
+  };
+  claude_code: { enabled: boolean; role: string };
+  operator_auth_separate: boolean;
+};
+
 export default function AgentsPage() {
   const [reg, setReg] = useState<Registry | null>(null);
   const [need, setNeed] = useState("parallel sandbox swarm");
   const [rec, setRec] = useState<string>("");
+  const [providers, setProviders] = useState<Providers | null>(null);
+  const [providerTest, setProviderTest] = useState("");
 
   useEffect(() => {
     companyFetch<Registry>("/api/agents/registry")
       .then(setReg)
       .catch(() => setReg(null));
+    companyFetch<Providers>("/api/providers")
+      .then(setProviders)
+      .catch(() => setProviders(null));
   }, []);
+
+  async function testOpenRouter() {
+    setProviderTest("Testing…");
+    try {
+      const out = await companyFetch<{ ok: boolean; model?: string }>("/api/providers/openrouter/test", {
+        method: "POST",
+      });
+      setProviderTest(out.ok ? `Connected · ${out.model || "routed model"}` : "Unexpected provider response");
+    } catch (e) {
+      setProviderTest(String(e));
+    }
+  }
 
   async function recommend() {
     try {
@@ -66,6 +95,36 @@ export default function AgentsPage() {
               <p className="muted">Adopt when: {a.adopt_when}</p>
             </div>
           ))}
+        </div>
+      </section>
+
+      <section className="panel" style={{ gridColumn: "1 / -1" }}>
+        <h2>Model providers</h2>
+        <p className="muted">
+          Mission Control login and model-provider credentials are separate. Provider keys remain
+          server-side and are never stored in this browser.
+        </p>
+        <div className="grid" style={{ marginTop: "1rem" }}>
+          <div className="role">
+            <strong>OpenRouter reasoning</strong>
+            <span>
+              {providers?.openrouter.enabled ? "enabled" : "disabled"} · {providers?.openrouter.configured ? "key configured" : "key missing"}
+            </span>
+            <p className="muted">Model: {providers?.openrouter.model || "openrouter/auto"}</p>
+            <button
+              type="button"
+              onClick={testOpenRouter}
+              disabled={!providers?.openrouter.configured}
+            >
+              Test OpenRouter
+            </button>
+            {providerTest && <p className="muted">{providerTest}</p>}
+          </div>
+          <div className="role">
+            <strong>Claude Code tools</strong>
+            <span>{providers?.claude_code.enabled ? "enabled" : "disabled"} · repository worker</span>
+            <p className="muted">OpenRouter plans and reports; the restricted bridge edits and verifies code.</p>
+          </div>
         </div>
       </section>
 

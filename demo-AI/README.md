@@ -13,6 +13,26 @@ For a team deployment, follow the [production runbook](deploy/vm/PRODUCTION.md) 
 
 ## Workflows and evidence
 
+### OpenRouter reasoning
+
+OpenRouter is an optional server-side reasoning layer for planning and report
+roles. A single key can route among Claude, OpenAI, Gemini, and other models;
+the restricted Claude Code bridge remains responsible for file edits and
+repository verification. Model keys are never Mission Control login tokens and
+are never stored in the browser.
+
+On a dev VM, rotate any exposed key and configure the replacement without echo
+or shell-history leakage:
+
+```bash
+./scripts/configure-openrouter.sh
+docker compose --env-file .env -f agent/docker-compose.yml up -d --build
+```
+
+Then open **AI agents → Model providers** and run the bounded connectivity test.
+For production, use `OPENROUTER_SECRET_NAME` with GCP Secret Manager instead of
+placing the key in an environment file.
+
 - **Product delivery:** assess the current code, implement one slice, run QA against the build’s Git revision, then generate release-review and rollout documentation.
 - **Executive and SOC:** assess product priorities with the CEO and engineering manager workflow, or queue read-only defensive triage and evidence review.
 - **Client onboarding:** create provider-specific steps and prerequisite checks; does not provision customer access.
