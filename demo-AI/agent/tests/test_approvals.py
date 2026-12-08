@@ -125,7 +125,7 @@ def test_secret_entry_is_stored_out_of_band_and_never_leaks(
     assert body["status"] == "approved"
     assert secret_value not in body["details"]
     assert "PROD_DB_PASSWORD" in body["details"]
-    assert "sha256:" in body["details"]
+    assert "ref:" in body["details"] and "sha256:" not in body["details"]
 
     # The value must not come back through ANY approvals read.
     for row in client.get("/api/approvals?status=approved", headers=HEADERS).json():
@@ -138,6 +138,18 @@ def test_secret_entry_is_stored_out_of_band_and_never_leaks(
     assert secrets_store.get_secret("PROD_DB_PASSWORD") == secret_value
     ref = secrets_store.secret_ref("PROD_DB_PASSWORD")
     assert ref is not None and "value" not in ref and ref["length"] == len(secret_value)
+    assert secret_value not in secrets_store._store_file().read_text()
+
+
+def test_legacy_approval_secret_migrates_on_first_read(client):
+    import json
+    from app.services import secrets_store
+
+    path = secrets_store._store_file()
+    path.write_text(json.dumps({"OLD": {"name": "OLD", "value": "pre-upgrade-secret"}}))
+    assert secrets_store.get_secret("OLD") == "pre-upgrade-secret"
+    assert "pre-upgrade-secret" not in path.read_text()
+    assert secrets_store.get_secret("OLD") == "pre-upgrade-secret"
 
 
 def test_rejecting_a_secret_gate_stores_nothing(client: TestClient):

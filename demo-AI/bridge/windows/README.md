@@ -74,3 +74,56 @@ Set those environment variables for the worker and restart it, or re-register th
 branch, so use a non-admin worker with a dedicated clone and no personal or
 production credential stores. Do not point the workspace at an entire user profile.
 Queue a published commit SHA from `http://127.0.0.1:3100/operations`, or configure continuous maintenance at `http://127.0.0.1:3100/autopilot`.
+
+## Enable open-source security gates (optional)
+
+Install the scanners you want under the worker account, then list them in
+`BRIDGE_SECURITY_CHECKS`. They run after the base QA suite on the same pinned
+revision. An enabled scanner that is not installed fails the run instead of
+being skipped.
+
+| Check | Tool | What it catches |
+|---|---|---|
+| `secret_scan` | [gitleaks](https://github.com/gitleaks/gitleaks) 8.19+ | Committed keys, tokens and passwords |
+| `sast` | [Semgrep](https://github.com/semgrep/semgrep) | Risky code patterns (OWASP Top 10 and more) |
+| `dependency_audit` | [OSV-Scanner](https://github.com/google/osv-scanner) | Known-vulnerable dependencies |
+| `dast_baseline` | [OWASP ZAP](https://www.zaproxy.org/docs/docker/baseline-scan/) baseline via Docker | Passive scan of your **own** staging site |
+
+```powershell
+$env:BRIDGE_SECURITY_CHECKS = "secret_scan,sast,dependency_audit"
+# Optional: local rules instead of the Semgrep registry default (p/default)
+$env:BRIDGE_SEMGREP_CONFIG = "C:\QA\semgrep-rules.yml"
+# dast_baseline only: your staging URL. Warnings fail the gate unless you set
+# BRIDGE_ZAP_IGNORE_WARNINGS=1. It scans the deployed staging site, not the candidate commit.
+$env:BRIDGE_ZAP_TARGET = "https://staging.example.com"
+```
+
+To make a gate mandatory, set `QUALITY_REQUIRED_CHECKS` on the VM to the same
+names. Automated QA then fails if a worker did not run them.
+
+## Enable MCP tools for audits (optional)
+
+The **Audit & complete** workflow's code and UI auditors can use MCP tools,
+for example Playwright MCP to click through your staging UI and GitHub MCP
+for read-only repository, issue and pull request context. Tools are off
+unless you configure them here; a work packet can never enable them, and
+roles that edit files never receive them.
+
+1. Copy `bridge/mcp/mcp-config.example.json` to a folder **outside** the
+   target checkout, such as `C:\QA\mcp-config.json`. Set
+   `--allowed-origins` to your staging origin. For GitHub, set
+   `GITHUB_READONLY_TOKEN` to a fine-grained, read-only token.
+2. Allow exact tool names only. Leave out tools that type, upload files or run
+   scripts unless you need them.
+
+```powershell
+$env:BRIDGE_MCP_CONFIG = "C:\QA\mcp-config.json"
+$env:BRIDGE_MCP_TOOLS = "mcp__playwright__browser_navigate,mcp__playwright__browser_snapshot,mcp__playwright__browser_click,mcp__playwright__browser_take_screenshot,mcp__playwright__browser_console_messages,mcp__playwright__browser_network_requests,mcp__github__get_file_contents,mcp__github__search_code,mcp__github__list_issues,mcp__github__list_pull_requests"
+# Roles allowed to use them (default: code_auditor,ui_auditor; writing roles are rejected)
+$env:BRIDGE_MCP_PHASES = "code_auditor,ui_auditor"
+# The page the UI auditor starts from
+$env:BRIDGE_UI_AUDIT_URL = "https://staging.example.com"
+```
+
+Mission Control's worker panel shows which security gates and MCP servers each
+worker reports. Point both tools at staging, never production.

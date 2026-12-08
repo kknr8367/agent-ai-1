@@ -58,12 +58,10 @@ resource "google_compute_instance" "agent" {
     user-data = templatefile("${path.module}/../cloud-init.yaml", {
       git_repo_url   = var.git_repo_url
       git_branch     = var.git_branch
-      bridge_token   = var.bridge_token
-      api_token      = var.api_token
+      project_id     = var.project_id
+      runtime_env_secret_name = var.runtime_env_secret_name
       domain         = var.domain
       enable_caddy   = var.enable_caddy
-      anthropic_key  = var.anthropic_api_key
-      executor_mode  = var.executor_mode
     })
   }
 
@@ -82,11 +80,20 @@ resource "google_compute_instance" "agent" {
     app     = "cloudops-agent"
     purpose = "autodev-orchestrator"
   }
+
+  depends_on = [google_secret_manager_secret_iam_member.runtime_env]
 }
 
 resource "google_service_account" "agent" {
   account_id   = "${var.name_prefix}-agent"
   display_name = "CloudOps Autodev Agent VM"
+}
+
+resource "google_secret_manager_secret_iam_member" "runtime_env" {
+  project   = var.project_id
+  secret_id = "projects/${var.project_id}/secrets/${var.runtime_env_secret_name}"
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.agent.email}"
 }
 
 # Prefer IAP SSH; open 443 only when using a domain + Caddy.
@@ -115,6 +122,16 @@ resource "google_compute_firewall" "agent_https" {
 
   source_ranges = var.allowed_cidr_blocks
   target_tags   = ["cloudops-agent"]
+
+  lifecycle {
+    precondition {
+      condition = (
+        length(var.allowed_cidr_blocks) > 0 && var.domain != "" &&
+        !contains(var.allowed_cidr_blocks, "0.0.0.0/0") && !contains(var.allowed_cidr_blocks, "::/0")
+      )
+      error_message = "Public HTTPS requires a domain and explicitly restricted IPv4/IPv6 CIDRs; use IAP by default."
+    }
+  }
 }
 
 # Direct 8080 only for private/VPN CIDRs (disabled by default).

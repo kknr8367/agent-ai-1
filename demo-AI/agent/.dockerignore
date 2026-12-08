@@ -1,0 +1,12 @@
+*
+!Dockerfile
+!requirements.txt
+!app/
+!app/**
+!missions/
+!missions/**
+!policies/
+!policies/**
+**/__pycache__/
+**/*.pyc
+**/.env*

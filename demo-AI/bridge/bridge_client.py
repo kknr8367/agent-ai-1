@@ -25,6 +25,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -48,6 +49,57 @@ DEFAULT_CLAUDE_ARGS = [
     "acceptEdits",
     "--strict-mcp-config",
 ]
+
+# MCP tools are opt-in on the worker, explicitly named, and limited to read-only
+# audit roles. A work packet can never enable them, and file-writing roles never
+# receive them, so content seen in a browser cannot steer code changes directly.
+MCP_TOOL = re.compile(r"mcp__([A-Za-z0-9-]+(?:_[A-Za-z0-9-]+)*)__[A-Za-z0-9-]+(?:_[A-Za-z0-9-]+)*")
+WRITER_PHASES = frozenset({"senior_dev", "continuous_dev", "defensive_fix", "test_author"})
+DEFAULT_MCP_PHASES = "code_auditor,ui_auditor"
+SECURITY_CHECK_IDS = ("secret_scan", "sast", "dependency_audit", "dast_baseline")
+
+
+def http_url(value: str | None, name: str) -> str:
+    parts = urlsplit(value or "")
+    if parts.scheme not in {"http", "https"} or not parts.hostname or parts.username or parts.password:
+        raise ValueError(f"{name} must be an http(s) URL without embedded credentials.")
+    return value or ""
+
+
+def mcp_settings() -> dict[str, Any] | None:
+    config, tools = env("BRIDGE_MCP_CONFIG"), env("BRIDGE_MCP_TOOLS")
+    if not config and not tools:
+        return None
+    if not (config and tools):
+        raise ValueError("Set both BRIDGE_MCP_CONFIG and BRIDGE_MCP_TOOLS to enable MCP tools.")
+    path = Path(config)
+    if not path.is_absolute() or not path.is_file():
+        raise ValueError("BRIDGE_MCP_CONFIG must be an absolute path to an operator-owned MCP config file.")
+    try:
+        servers = json.loads(path.read_text(encoding="utf-8")).get("mcpServers")
+    except (OSError, ValueError, AttributeError):
+        servers = None
+    if not isinstance(servers, dict) or not servers:
+        raise ValueError("BRIDGE_MCP_CONFIG must define at least one entry under mcpServers.")
+    names = [name.strip() for name in tools.split(",") if name.strip()]
+    if not names:
+        raise ValueError("BRIDGE_MCP_TOOLS must list at least one tool.")
+    for name in names:
+        match = MCP_TOOL.fullmatch(name)
+        if not match or match.group(1) not in servers:
+            raise ValueError(f"BRIDGE_MCP_TOOLS entry {name!r} must be mcp__<configured server>__<tool>.")
+    phases = {phase.strip() for phase in (env("BRIDGE_MCP_PHASES") or DEFAULT_MCP_PHASES).split(",") if phase.strip()}
+    if phases & WRITER_PHASES:
+        raise ValueError("MCP tools are never enabled for file-writing roles.")
+    return {"config": path.resolve(), "tools": names, "phases": phases, "servers": sorted(servers)}
+
+
+def security_check_names() -> list[str]:
+    names = [name.strip() for name in (env("BRIDGE_SECURITY_CHECKS") or "").split(",") if name.strip()]
+    unknown = sorted(set(names) - set(SECURITY_CHECK_IDS))
+    if unknown:
+        raise ValueError(f"Unknown BRIDGE_SECURITY_CHECKS: {', '.join(unknown)}")
+    return [name for name in SECURITY_CHECK_IDS if name in names]
 
 
 def env(name: str, default: str | None = None) -> str | None:
@@ -141,6 +193,7 @@ class BridgeClient:
                     "claude_version": self._claude_version() if claude_path else None,
                     "dry_run": self.dry_run,
                     "qa_enabled": not self.dry_run and self._qa_enabled(),
+                    **self._capabilities(),
                     "workspace": self.workspace,
                     "busy": self._busy,
                     "inflight": self._inflight,
@@ -182,6 +235,29 @@ class BridgeClient:
     def maybe_heartbeat(self) -> None:
         if time.monotonic() - self._last_heartbeat >= self.heartbeat_seconds:
             self.heartbeat()
+
+    @staticmethod
+    def _capabilities() -> dict[str, Any]:
+        caps: dict[str, Any] = {}
+        try:
+            caps["security_checks"] = security_check_names()
+        except ValueError as exc:
+            caps.update(security_checks=[], security_error=str(exc))
+        try:
+            mcp = mcp_settings()
+            caps["mcp"] = ({"servers": mcp["servers"], "phases": sorted(mcp["phases"]), "tools": len(mcp["tools"])}
+                           if mcp else {"servers": []})
+        except ValueError as exc:
+            caps["mcp"] = {"servers": [], "error": str(exc)}
+        return caps
+
+    def _mcp_for(self, phase: str | None) -> dict[str, Any] | None:
+        settings = mcp_settings()
+        if not settings or phase not in settings["phases"]:
+            return None
+        if self.workspace and settings["config"].is_relative_to(self._repo_root(self.workspace).resolve()):
+            raise ValueError("BRIDGE_MCP_CONFIG must be outside the target checkout.")
+        return settings
 
     @staticmethod
     def _qa_enabled() -> bool:
@@ -523,6 +599,13 @@ class BridgeClient:
         ) if st.stdout.strip() else None
         info["commit_code"] = commit.returncode if commit else 0
         info["revision"] = self._git(root, "rev-parse", "HEAD").stdout.strip()
+        # Objective, git-derived list of changed paths for this publish — never the
+        # model's self-report — so a production auto-promotion policy can check for
+        # protected-path overlap without trusting agent output.
+        changed = self._git(root, "diff", "--name-only", base, info["revision"], check=False)
+        lines = [line for line in changed.stdout.splitlines() if line]
+        info["changed_paths"] = lines[:500]
+        info["changed_paths_truncated"] = len(lines) > 500
 
         if git_cfg.get("auto_push", True):
             push = subprocess.run(
@@ -589,6 +672,19 @@ class BridgeClient:
                 tools += ",WebSearch,WebFetch"
             claude_args = ["-p", "--output-format", "text", "--restricted", "--no-session-persistence",
                            "--tools", tools, "--disallowedTools", "mcp__*", "--strict-mcp-config"]
+            mcp = self._mcp_for(payload.get("phase")) if mode == "report" else None
+            if mcp:
+                claude_args = ["-p", "--output-format", "text", "--restricted", "--no-session-persistence",
+                               "--tools", tools, "--mcp-config", str(mcp["config"]), "--strict-mcp-config",
+                               "--allowedTools", ",".join(mcp["tools"])]
+            if payload.get("phase") == "ui_auditor":
+                if mcp and env("BRIDGE_UI_AUDIT_URL"):
+                    target = http_url(env("BRIDGE_UI_AUDIT_URL"), "BRIDGE_UI_AUDIT_URL")
+                    prompt += (f"\n## Browser target\nAudit only {target} and same-origin pages reached from it. "
+                               "Do not submit forms that create, change or delete data.\n")
+                else:
+                    prompt += ("\n## Browser target\nNo browser tools or target are configured on this worker. "
+                               "Start your report with `UI_AUDIT: code-only` and review the UI source instead.\n")
         if scoped_writer:
             claude_args = ["-p", "--output-format", "text", "--restricted", "--no-session-persistence",
                            "--tools", "Read,Glob,Grep,Edit,Write", "--disallowedTools", "mcp__*",
@@ -674,10 +770,11 @@ class BridgeClient:
                 ("product_deps", product_ui, install, 300), ("product_build", product_ui, build, 300),
                 ("ui_smoke", checkout, [python, "scripts/smoke-ui.py", "--browser"], 150),
             )
+        commands = (*commands, *self._security_commands(workdir or checkout))
         child_env = {key: value for key, value in os.environ.items() if key.upper() in {
             "PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP", "HOME",
             "USERPROFILE", "APPDATA", "LOCALAPPDATA", "LANG", "SSL_CERT_FILE", "PLAYWRIGHT_BROWSERS_PATH",
-            "PLAYWRIGHT_CHROMIUM_EXECUTABLE",
+            "PLAYWRIGHT_CHROMIUM_EXECUTABLE", "DOCKER_HOST", "DOCKER_CONFIG",
         }}
         child_env.update({"CI": "1", "NEXT_TELEMETRY_DISABLED": "1", "PYTHONDONTWRITEBYTECODE": "1"})
         checks = []
@@ -708,6 +805,38 @@ class BridgeClient:
                         "artifacts": {"checks": checks}}
         return {"success": True, "stdout": "Configured revision-pinned QA checks passed.",
                 "artifacts": {"checks": checks}}
+
+    @staticmethod
+    def _security_commands(target: Path) -> list[tuple[str, Path, list[str], int]]:
+        """Operator-enabled open-source gates; an enabled scanner that is missing fails closed."""
+        commands: list[tuple[str, Path, list[str], int]] = []
+        for name in security_check_names():
+            if name == "secret_scan":
+                tool = shutil.which("gitleaks")
+                command = [str(tool), "dir", str(target), "--redact", "--no-banner", "--exit-code", "1"]
+                timeout = 300
+            elif name == "sast":
+                tool = shutil.which("semgrep")
+                command = [str(tool), "scan", "--config", env("BRIDGE_SEMGREP_CONFIG") or "p/default",
+                           "--error", "--metrics=off", "--quiet", str(target)]
+                timeout = 900
+            elif name == "dependency_audit":
+                tool = shutil.which("osv-scanner")
+                command = [str(tool), "--recursive", str(target)]
+                timeout = 600
+            else:
+                # Passive OWASP ZAP baseline against the operator's own staging environment only.
+                tool = shutil.which("docker")
+                url = http_url(env("BRIDGE_ZAP_TARGET"), "BRIDGE_ZAP_TARGET")
+                command = [str(tool), "run", "--rm", env("BRIDGE_ZAP_IMAGE") or "ghcr.io/zaproxy/zaproxy:stable",
+                           "zap-baseline.py", "-t", url]
+                if env("BRIDGE_ZAP_IGNORE_WARNINGS") == "1":
+                    command.append("-I")
+                timeout = 900
+            if not tool:
+                raise ValueError(f"{name} is enabled in BRIDGE_SECURITY_CHECKS but its scanner is not installed.")
+            commands.append((name, target, command, timeout))
+        return commands
 
     def handle_packet(self, packet: dict[str, Any]) -> None:
         packet_id = int(packet["id"])

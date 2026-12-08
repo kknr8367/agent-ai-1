@@ -76,7 +76,9 @@ def test_bridge_uses_disposable_checkout_and_never_publishes_failed_work(tmp_pat
         bridge._execute_packet({"protocol": 2, "git": {"branch": "main"}}, 5, "invalid target")
     written = bridge._execute_packet(payload, 3, "publish")
     assert written["artifacts"]["git_publish"]["published"]
-    assert git(published_to, "show", "refs/heads/autodev/test:product/README.md") == "generated change"
+    assert subprocess.check_output(
+        ["git", f"--git-dir={published_to}", "show", "refs/heads/autodev/test:product/README.md"], text=True,
+    ).strip() == "generated change"
     assert original.read_text() == "operator's unrelated local change"
     assert len(set(workdirs)) == 4 and not any(p.exists() for p in workdirs)
 
@@ -163,3 +165,72 @@ def test_standalone_target_uses_trusted_worker_side_qa(tmp_path, monkeypatch):
     monkeypatch.setenv("BRIDGE_TARGET_QA_SCRIPT", str(nested))
     with pytest.raises(ValueError, match="outside the target checkout"):
         worker._quality_checks(candidate, 1, candidate)
+
+
+def test_mcp_tools_are_operator_allowlisted_and_never_given_to_writers(tmp_path, monkeypatch):
+    import json
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    config = tmp_path / "mcp.json"
+    config.write_text(json.dumps({"mcpServers": {"playwright": {"command": "npx"}}}))
+    monkeypatch.setenv("BRIDGE_MCP_CONFIG", str(config))
+    monkeypatch.setenv("BRIDGE_MCP_TOOLS", "mcp__playwright__browser_snapshot")
+    monkeypatch.setenv("BRIDGE_UI_AUDIT_URL", "https://staging.example.test")
+    worker = BridgeClient("http://127.0.0.1:8080", "test", "test", str(workspace),
+                          "claude", 1, 10, True, False, 5)
+    monkeypatch.setattr(worker, "post_log", lambda *_: None)
+    calls = []
+    monkeypatch.setattr(worker, "run_claude", lambda prompt, _cwd, args, _id: calls.append((prompt, args)) or
+                        {"success": True, "stdout": "ok", "artifacts": {}})
+
+    worker._execute_packet({"mode": "report", "protocol": 2, "phase": "ui_auditor"}, 1, "ui audit")
+    prompt, args = calls[-1]
+    assert args[args.index("--mcp-config") + 1] == str(config.resolve())
+    assert args[args.index("--allowedTools") + 1] == "mcp__playwright__browser_snapshot"
+    assert "mcp__*" not in args and "Edit" not in ",".join(args)
+    assert "https://staging.example.test" in prompt
+
+    worker._execute_packet({"mode": "write", "protocol": 2, "phase": "senior_dev"}, 2, "write")
+    _, args = calls[-1]
+    assert "--mcp-config" not in args and args[args.index("--disallowedTools") + 1] == "mcp__*"
+    worker._execute_packet({"mode": "report", "protocol": 2, "phase": "sales"}, 3, "not an audit role")
+    assert "--mcp-config" not in calls[-1][1]
+    assert worker._capabilities()["mcp"]["servers"] == ["playwright"]
+
+    for variable, value in (("BRIDGE_MCP_PHASES", "ui_auditor,senior_dev"),
+                            ("BRIDGE_MCP_TOOLS", "mcp__github__get_file_contents"),
+                            ("BRIDGE_MCP_TOOLS", "mcp__*")):
+        with monkeypatch.context() as scoped:
+            scoped.setenv(variable, value)
+            with pytest.raises(ValueError):
+                worker._execute_packet({"mode": "report", "protocol": 2, "phase": "ui_auditor"}, 4, "bad config")
+            assert "error" in worker._capabilities()["mcp"]
+
+
+def test_security_gates_run_in_fixed_order_and_fail_closed(tmp_path, monkeypatch):
+    import bridge.bridge_client as bridge_module
+
+    monkeypatch.setattr(bridge_module.shutil, "which", lambda name: f"/opt/bin/{name}")
+    monkeypatch.setenv("BRIDGE_SECURITY_CHECKS", "sast,secret_scan,dependency_audit")
+    commands = BridgeClient._security_commands(tmp_path)
+    assert [name for name, *_ in commands] == ["secret_scan", "sast", "dependency_audit"]
+    assert commands[0][2][:2] == ["/opt/bin/gitleaks", "dir"] and "--redact" in commands[0][2]
+    assert "--error" in commands[1][2]
+
+    monkeypatch.setenv("BRIDGE_SECURITY_CHECKS", "dast_baseline")
+    with pytest.raises(ValueError, match="BRIDGE_ZAP_TARGET"):
+        BridgeClient._security_commands(tmp_path)
+    monkeypatch.setenv("BRIDGE_ZAP_TARGET", "https://user:pw@staging.example.test")
+    with pytest.raises(ValueError, match="without embedded credentials"):
+        BridgeClient._security_commands(tmp_path)
+    monkeypatch.setenv("BRIDGE_ZAP_TARGET", "https://staging.example.test")
+    assert BridgeClient._security_commands(tmp_path)[0][2][-2:] == ["-t", "https://staging.example.test"]
+
+    monkeypatch.setattr(bridge_module.shutil, "which", lambda _name: None)
+    monkeypatch.setenv("BRIDGE_SECURITY_CHECKS", "secret_scan")
+    with pytest.raises(ValueError, match="not installed"):
+        BridgeClient._security_commands(tmp_path)
+    monkeypatch.setenv("BRIDGE_SECURITY_CHECKS", "port_scan")
+    with pytest.raises(ValueError, match="Unknown"):
+        BridgeClient._security_commands(tmp_path)

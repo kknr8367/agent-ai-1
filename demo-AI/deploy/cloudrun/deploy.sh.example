@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Template: single-service, no-traffic-then-promote Cloud Run deploy.
+#
+# This is a STARTING POINT, not a tested, drop-in deploy script — it has not been
+# run against a real GCP project. Copy it to deploy/cloudrun/deploy.sh in YOUR
+# application's repository (not this agent's repository) and adapt the build
+# step to your actual Dockerfile/build process before relying on it.
+#
+# Pattern: deploy every release as a new Cloud Run REVISION of the SAME service
+# with --no-traffic first ("stage"). Cloud Run gives each revision its own
+# stable URL, so you (or an automated check) can smoke-test that exact revision
+# before any real user sees it — a safety net even with only one GCP project
+# and no separate staging environment. "promote" then shifts 100% of traffic to
+# the most recent revision. Called by deploy/cloudrun/run-request.py exactly as:
+#   deploy.sh --env <staging|prod> --project P --region R --config C [--promote]
+# It must print EXACTLY ONE line of JSON to stdout and nothing else on stdout
+# (send all human-readable logs to stderr):
+#   {"state": "staged"|"promoted", "environment": "<env>", "release": "co-<id>"}
+set -euo pipefail
+
+ENVIRONMENT="" PROJECT="" REGION="" CONFIG="" PROMOTE=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --env) ENVIRONMENT="$2"; shift 2 ;;
+    --project) PROJECT="$2"; shift 2 ;;
+    --region) REGION="$2"; shift 2 ;;
+    --config) CONFIG="$2"; shift 2 ;;
+    --promote) PROMOTE=1; shift ;;
+    *) echo "Unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
+for value in "$ENVIRONMENT" "$PROJECT" "$REGION" "$CONFIG"; do
+  [[ -n "$value" ]] || { echo "--env, --project, --region and --config are required." >&2; exit 2; }
+done
+[[ -f "$CONFIG" ]] || { echo "Config file not found: $CONFIG" >&2; exit 2; }
+
+# Expected --config JSON shape — adapt to your own settings:
+# {"service": "my-app", "source_dir": "."}
+SERVICE="$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['service'])" "$CONFIG")"
+SOURCE_DIR="$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('source_dir','.'))" "$CONFIG")"
+# run-request.py extracts an immutable `git archive` of the verified revision
+# (no .git directory) before invoking this script and already checks that
+# revision against the request itself — this script does not need to, and
+# cannot, read it back via git.
+# TAG only identifies the built image (any Docker-tag-safe string is fine).
+# RELEASE_ID must match run-request.py's co-[a-f0-9-]{8,40} contract exactly —
+# digits, lowercase hex and hyphens only.
+TAG="$(date -u +%Y%m%d%H%M%S)-$$"
+IMAGE="${REGION}-docker.pkg.dev/${PROJECT}/cloud-run-source-deploy/${SERVICE}:${TAG}"
+RELEASE_ID="co-$(date -u +%y%m%d%H%M)-$(printf '%06x' "$$")"
+
+echo "Building ${IMAGE} from ${SOURCE_DIR}" >&2
+gcloud builds submit "$SOURCE_DIR" --project "$PROJECT" --tag "$IMAGE" --quiet >&2
+
+if [[ "$PROMOTE" -eq 1 ]]; then
+  echo "Deploying ${SERVICE} with full traffic (production promotion)" >&2
+  gcloud run deploy "$SERVICE" --project "$PROJECT" --region "$REGION" \
+    --image "$IMAGE" --quiet >&2
+  printf '{"state":"promoted","environment":"%s","release":"%s"}\n' "$ENVIRONMENT" "$RELEASE_ID"
+else
+  echo "Deploying ${SERVICE} as a new revision with --no-traffic (stage)" >&2
+  gcloud run deploy "$SERVICE" --project "$PROJECT" --region "$REGION" \
+    --image "$IMAGE" --no-traffic --quiet >&2
+  URL="$(gcloud run services describe "$SERVICE" --project "$PROJECT" --region "$REGION" \
+    --format='value(status.traffic[0].url)' 2>/dev/null || true)"
+  echo "Staged revision reachable at (if printed): ${URL:-see gcloud run revisions list}" >&2
+  printf '{"state":"staged","environment":"%s","release":"%s"}\n' "$ENVIRONMENT" "$RELEASE_ID"
+fi

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { companyFetch, getToken, type Overview } from "@/lib/api";
+import { companyFetch, type Overview } from "@/lib/api";
 
 type Run = {
   id: number; kind: string; state: string; created_at: string;
@@ -18,6 +18,11 @@ type Diagnostics = {
   scheduler: Record<string, { healthy: boolean; last_success_at: string | null }>;
 };
 type Identity = { name: string; role: "viewer" | "operator" | "release_manager" };
+type ReleasePolicy = {
+  auto_promote_enabled: boolean; require_staging_success: boolean; protected_paths: string[];
+  set_by: string; updated_at: string;
+  staging_policy_allows_auto_deploy: boolean; staging_auto_deploy_configured: boolean;
+};
 const alertText: Record<string, string> = {
   worker_offline: "Windows worker offline", qa_worker_unavailable: "No QA worker for scheduled work",
   autopilot_blocked: "Autopilot needs recovery", expired_leases: "Work leases expired",
@@ -32,6 +37,7 @@ export default function OperationsPage() {
   const [data, setData] = useState<Ops | null>(null);
   const [diagnostics, setDiagnostics] = useState<Diagnostics | null>(null);
   const [identity, setIdentity] = useState<Identity | null>(null);
+  const [policy, setPolicy] = useState<ReleasePolicy | null>(null);
   const [products, setProducts] = useState<Overview["products"]>([]);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -48,15 +54,15 @@ export default function OperationsPage() {
   }, []);
 
   useEffect(() => {
-    if (!getToken()) return;
     const controller = new AbortController();
     Promise.all([
       companyFetch<Ops>("/api/operations/overview", { signal: controller.signal }),
       companyFetch<Overview["products"]>("/api/company/products", { signal: controller.signal }),
       companyFetch<Diagnostics>("/api/operations/diagnostics", { signal: controller.signal }),
       companyFetch<Identity>("/api/operations/identity", { signal: controller.signal }),
-    ]).then(([ops, registered, health, account]) => {
-      setData(ops); setProducts(registered); setDiagnostics(health); setIdentity(account);
+      companyFetch<ReleasePolicy>("/api/operations/release-policy", { signal: controller.signal }),
+    ]).then(([ops, registered, health, account, rollout]) => {
+      setData(ops); setProducts(registered); setDiagnostics(health); setIdentity(account); setPolicy(rollout);
     })
       .catch((e: Error) => { if (!controller.signal.aborted) setError(e.message); });
     return () => controller.abort();
@@ -89,6 +95,19 @@ export default function OperationsPage() {
   function form(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     return Object.fromEntries(new FormData(event.currentTarget).entries());
+  }
+
+  async function savePolicy(body: { auto_promote_enabled: boolean; require_staging_success: boolean; protected_paths: string[] }) {
+    setBusy("Saving rollout policy"); setError(""); setNotice("");
+    try {
+      const saved = await companyFetch<ReleasePolicy>("/api/operations/release-policy", {
+        method: "POST", body: JSON.stringify(body),
+      });
+      setPolicy((prev) => prev ? { ...prev, ...saved } : null);
+      setNotice("Rollout policy saved");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally { setBusy(""); }
   }
 
   const revision = () => <label>Full Git commit SHA
@@ -182,6 +201,44 @@ export default function OperationsPage() {
           <button disabled={!canWrite || !data?.release_configured || !!busy}>Queue manual release</button>
         </form>
       </article>
+      <article className="panel"><h2>Production rollout policy</h2>
+        <p className="muted">
+          When a verified cycle passes every test and security gate, it can automatically prepare a
+          production request for you — but a release manager must still click Approve once in
+          <Link className="inline-link" href="/approvals"> Approvals</Link>; nothing here removes that click.
+          A request is only prepared if the change touches none of the protected paths below.
+        </p>
+        {policy?.require_staging_success && !policy.staging_policy_allows_auto_deploy && <p className="muted">
+          Staging auto-deploy itself is off until an operator sets <code>deploy.staging_allowed_without_approval: true</code> in
+          <code> agent/policies/safety.yaml</code>{!policy.staging_auto_deploy_configured && " and AUTO_DEPLOY_STAGING=true on the VM"}.
+        </p>}
+        <form className="goal-form"
+          key={policy ? `${policy.auto_promote_enabled}:${policy.require_staging_success}:${policy.protected_paths.join(",")}` : "loading"}
+          onSubmit={(event) => {
+          const values = form(event);
+          void savePolicy({
+            auto_promote_enabled: values.auto_promote_enabled === "on",
+            require_staging_success: values.require_staging_success === "on",
+            protected_paths: String(values.protected_paths || "").split("\n").map((p) => p.trim()).filter(Boolean),
+          });
+        }}>
+          <label className="autopilot-toggle"><input name="auto_promote_enabled" type="checkbox"
+            defaultChecked={policy?.auto_promote_enabled}
+            disabled={identity?.role !== "release_manager"} />
+            <span>Auto-prepare eligible production requests<small>You still approve every one.</small></span></label>
+          <label className="autopilot-toggle"><input name="require_staging_success" type="checkbox"
+            defaultChecked={policy?.require_staging_success ?? true}
+            disabled={identity?.role !== "release_manager"} />
+            <span>Require a passing staging deploy first<small>Turn off only if you have no staging environment —
+              eligibility is then judged directly from tests and security checks on the commit, with no staging
+              step in between. This removes a safety net, not the approval click.</small></span></label>
+          <label className="wide">Protected paths (one per line — any change here always stays fully manual)
+            <textarea name="protected_paths" rows={4} placeholder={"auth/\nbilling/\npayments/\niam/\ndeploy/\n.github/"}
+              defaultValue={policy?.protected_paths.join("\n")} disabled={identity?.role !== "release_manager"} /></label>
+          <button disabled={identity?.role !== "release_manager" || !!busy}>Save rollout policy</button>
+        </form>
+        {policy?.set_by && <p className="muted">Last set by {policy.set_by} · {new Date(policy.updated_at).toLocaleString()}</p>}
+      </article>
     </section>
     <section className="panel"><h2>Evidence history</h2>
       {!data?.runs.length && <p className="muted">No operations recorded yet.</p>}
@@ -191,6 +248,13 @@ export default function OperationsPage() {
         <dl>{Object.entries({ ...run.options, ...run.evidence }).map(([key, value]) => <div key={key}>
           <dt className="muted">{key.replaceAll("_", " ")}</dt><dd>{value == null ? "—" : String(value)}</dd>
         </div>)}</dl>
+        {run.kind === "release" && run.state === "awaiting_approval" && <div>
+          <p className="muted">{run.evidence.requested_by === "autopilot"
+            ? "Policy-eligible — any release manager can approve this in Approvals."
+            : "Waiting for a different release manager to approve the linked production gate under Approvals."}</p>
+          <button className="secondary" disabled={!canWrite || !!busy || identity?.role !== "release_manager"}
+            onClick={() => void submit(`release/${run.id}/cancel`, "Production release cancelled")}>Cancel request</button>
+        </div>}
         {run.kind === "release" && run.state === "queued" && <div>
           <p>Execute this request on the VM: <code>python3 deploy/cloudrun/run-request.py --id {run.id} --checkout /path/to/reviewed/checkout</code></p>
           <button className="secondary" disabled={!canWrite || !!busy || (run.options.environment === "prod" && identity?.role !== "release_manager")}

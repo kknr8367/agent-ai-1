@@ -15,6 +15,26 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+class WorkbenchCredential(Base):
+    __tablename__ = "workbench_credentials"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    owner: Mapped[str] = mapped_column(String(96), index=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    label: Mapped[str] = mapped_column(String(80))
+    provider: Mapped[str] = mapped_column(String(64), default="")
+    model: Mapped[str] = mapped_column(String(128), default="")
+    ciphertext: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class WorkbenchRepository(Base):
+    __tablename__ = "workbench_repositories"
+
+    owner: Mapped[str] = mapped_column(String(96), primary_key=True)
+    full_name: Mapped[str] = mapped_column(String(140), primary_key=True)
+
+
 class JobStatus(str, enum.Enum):
     pending = "pending"
     running = "running"
@@ -255,6 +275,8 @@ class ProductAutopilot(Base):
 
     product_id: Mapped[int] = mapped_column(ForeignKey("company_products.id"), primary_key=True)
     enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    # "maintenance" (continuous_delivery) or "security_audit" (audit_and_complete, continuous rounds).
+    mode: Mapped[str] = mapped_column(String(32), default="maintenance")
     interval_hours: Mapped[int] = mapped_column(Integer, default=24)
     objective: Mapped[str] = mapped_column(Text, default="")
     last_goal_id: Mapped[int | None] = mapped_column(ForeignKey("company_goals.id"), nullable=True)
@@ -290,6 +312,28 @@ class OperationsRun(Base):
     evidence: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ReleasePolicy(Base):
+    """Singleton: an operator-defined, opt-in production auto-promotion policy.
+
+    Eligibility (tests, security scans, staging success, no protected-path overlap)
+    is evaluated automatically. A release manager still must click Approve once;
+    this table never grants that click, only whether the agent may prepare and
+    queue the request instead of a human doing so by hand.
+    """
+
+    __tablename__ = "release_policy"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    auto_promote_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Default True (safe): a staging deploy must succeed first. A release manager
+    # can explicitly set this False only after declaring no staging environment
+    # exists — eligibility is then evaluated directly from the verified commit.
+    require_staging_success: Mapped[bool] = mapped_column(Boolean, default=True)
+    protected_paths: Mapped[list] = mapped_column(JSON, default=list)
+    set_by: Mapped[str] = mapped_column(String(128), default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
 class AuditOutbox(Base):

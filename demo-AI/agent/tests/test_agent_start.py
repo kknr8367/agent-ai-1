@@ -16,13 +16,15 @@ def test_vm_start_requires_no_product_checkout(tmp_path, compatibility_flag):
     (tmp_path / "agent").mkdir()
     (tmp_path / ".env").write_text(
         "API_TOKEN=test-agent\nBRIDGE_TOKEN=test-bridge\nWATCHDOG_PRODUCT_SERVICES=true\nLEGACY_MISSION_ENABLED=true\n"
+        "UNATTENDED_MODE=false\nAUTO_APPROVE=false\nAUTO_APPROVE_LOW_RISK=false\n"
     )
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     docker = bin_dir / "docker"
     docker.write_text(
-        '#!/bin/bash\nprintf "%s:%s:%s:%s\\n" "${PWD##*/}" "$WATCHDOG_PRODUCT_SERVICES" '
-        '"$LEGACY_MISSION_ENABLED" "$LIVING_SYSTEM_ENABLED" >> "$TEST_TRACE"\n'
+        '#!/bin/bash\nprintf "%s:%s:%s:%s:%s:%s:%s\\n" "${PWD##*/}" "$WATCHDOG_PRODUCT_SERVICES" '
+        '"$LEGACY_MISSION_ENABLED" "$LIVING_SYSTEM_ENABLED" "$UNATTENDED_MODE" "$AUTO_APPROVE" '
+        '"$AUTO_APPROVE_LOW_RISK" >> "$TEST_TRACE"\n'
     )
     curl = bin_dir / "curl"
     curl.write_text('#!/bin/bash\nprintf "%s\\n" "${@: -1}" >> "$TEST_TRACE"\nprintf "{}\\n"\n')
@@ -36,7 +38,7 @@ def test_vm_start_requires_no_product_checkout(tmp_path, compatibility_flag):
     )
     recorded = trace.read_text()
     assert "http://127.0.0.1:8080/health" in recorded and "http://127.0.0.1:3100/" in recorded
-    assert "agent:false:false:false" in recorded
+    assert "agent:false:false:false:false:false:false" in recorded
     assert "127.0.0.1:3000" not in recorded
     assert not (tmp_path / "product").exists()
 

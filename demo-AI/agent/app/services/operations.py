@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from ..config import Settings, get_settings
 from ..db import SessionLocal
-from ..models import OperationsRun, utcnow
+from ..models import Approval, ApprovalKind, OperationsRun, ReleasePolicy, utcnow
 
 log = logging.getLogger(__name__)
 CHECKS = {
@@ -56,6 +56,62 @@ def new_run(db: Session, kind: str, options: dict, *, queued: bool = True, evide
     except IntegrityError:
         db.rollback()
         raise
+    return row
+
+
+def get_or_init_release_policy(db: Session) -> ReleasePolicy:
+    row = db.get(ReleasePolicy, 1)
+    if not row:
+        row = ReleasePolicy(id=1)
+        db.add(row)
+        db.flush()
+    return row
+
+
+def protected_path_overlap(changed_paths: list, protected_paths: list) -> list[str]:
+    """Prefix match only — no globs, no regex — so this stays auditable at a glance."""
+    prefixes = [p for p in protected_paths if isinstance(p, str) and p]
+    return sorted({
+        path for path in changed_paths if isinstance(path, str)
+        for prefix in prefixes if path == prefix or path.startswith(prefix.rstrip("/") + "/")
+    })
+
+
+def prepare_production_request(db: Session, *, revision: str, changed_paths: list, source: str) -> OperationsRun | None:
+    """Automatic eligibility and evidence only. Never approves anything — a release
+    manager must still click Approve once in Approvals. Shared by the
+    staging-success path (api/operations.py) and the direct, no-staging path
+    (services/company_orchestrator.py) so both apply identical rules."""
+    if not get_settings().ops_allow_prod_releases:
+        return None
+    policy = get_or_init_release_policy(db)
+    if not policy.auto_promote_enabled or not policy.protected_paths:
+        return None
+    if not revision or protected_path_overlap(changed_paths, policy.protected_paths):
+        return None
+    approval = Approval(
+        kind=ApprovalKind.deploy_prod,
+        title=f"Policy-eligible production promotion: revision {revision[:12]}"[:256],
+        details=(
+            f"Auto-queued from {source}. Tests and any configured security checks passed on revision "
+            f"{revision}; no changed path matched the configured protected paths "
+            f"({', '.join(policy.protected_paths)}). A release manager must still approve before this executes."
+        ),
+    )
+    db.add(approval)
+    db.flush()
+    row = OperationsRun(
+        kind="release", state="awaiting_approval", active_key="release",
+        options={"environment": "prod", "mode": "promote", "revision": revision, "approval_id": approval.id},
+        evidence={"requested_by": "autopilot", "policy_eligible": True, "source": source,
+                 "changed_paths": changed_paths},
+    )
+    db.add(row)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()  # something else already occupies the exclusive release slot
+        return None
     return row
 
 

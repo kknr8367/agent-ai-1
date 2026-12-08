@@ -2,8 +2,11 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useEffect } from "react";
+import { listenForSessionChanges } from "@/lib/api";
 
 const groups = [
+  ["Operator tools", [["/workbench", "Evidence workbench", "W"]]],
   ["Agent operations", [["/", "Mission Control", "01"], ["/approvals", "Approvals", "02"], ["/recovery", "Blockers & fixes", "03"], ["/autopilot", "Autopilot & recovery", "04"], ["/operations", "Quality & operations", "05"]]],
   ["Product & team", [["/products", "Product registry", "06"], ["/org", "Company roles", "07"]]],
   ["Customers", [["/clients", "Client onboarding", "08"], ["/growth", "Sales & LinkedIn", "09"]]],
@@ -12,6 +15,7 @@ const groups = [
 
 export default function Navigation() {
   const active = usePathname();
+  useEffect(() => listenForSessionChanges(() => window.location.reload()), []);
   return <aside className="company-sidebar">
     <Link href="/" className="company-brand"><span aria-hidden="true">C</span><strong>CloudOps<small>AI COMPANY</small></strong></Link>
     <nav className="company-nav" aria-label="Company workspace">

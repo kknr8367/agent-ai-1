@@ -56,6 +56,12 @@ auto_approve:
   kinds: []
 
 deploy:
+  # Opt-in #1 of 2 for unattended staging deploys — AUTO_DEPLOY_STAGING=true on the
+  # VM is the other. Both are required; a fully verified cycle (tests + any
+  # configured security gates passing on the exact revision) then deploys to
+  # staging with no click. Production is never affected by this flag; it is
+  # controlled separately by the UI-configured rollout policy plus a release
+  # manager's one-time approval click (see README.md / QUALITY-OPERATIONS.md).
   staging_allowed_without_approval: false
   production_requires_approval: true
   production_requires_pr: true

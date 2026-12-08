@@ -126,6 +126,7 @@ export function WorkerList({ data }: { data: AgentDashboard }) {
       <div className="section-heading"><strong>{worker.name}</strong>
         <span className="pill" data-status={worker.state === "ready" ? "done" : "blocked"}>{workerLabels[worker.state] || worker.state}</span></div>
       <p className="muted">Heartbeat {shortTime(worker.heartbeat)} · QA {worker.qa ? "configured" : "off"}</p>
+      <p className="muted">Security gates {worker.security_checks?.length ? worker.security_checks.join(", ").replaceAll("_", " ") : "none"} · MCP tools {worker.mcp_servers?.length ? worker.mcp_servers.join(", ") : "off"}</p>
     </li>)}</ul>
   </section>;
 }

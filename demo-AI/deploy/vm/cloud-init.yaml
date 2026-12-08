@@ -1,5 +1,5 @@
 #cloud-config
-# Templated by Terraform (templatefile). For manual use, replace ${...} placeholders.
+# Templated by Terraform (templatefile). For manual use, replace $${...} placeholders.
 
 package_update: true
 package_upgrade: true
@@ -25,27 +25,6 @@ users:
     sudo: ["ALL=(ALL) NOPASSWD:ALL"]
 
 write_files:
-  - path: /etc/cloudops/env
-    permissions: "0600"
-    owner: root:root
-    content: |
-      BRIDGE_TOKEN=${bridge_token}
-      API_TOKEN=${api_token}
-      EXECUTOR_MODE=claude_code_local
-      DISABLE_ANTHROPIC_API=true
-      UNATTENDED_MODE=true
-      AUTO_APPROVE=true
-      AUTO_DEPLOY_STAGING=false
-      AUTO_DEPLOY_PRODUCTION=false
-      ENABLE_SCHEDULER=true
-      MISSION_TICK_SECONDS=30
-      DAILY_SPEND_CAP_USD=100
-      PAUSE_WHEN_BRIDGE_OFFLINE=true
-      DATABASE_URL=sqlite:////app/data/agent.db
-      GIT_BRANCH=autodev/cloudops
-      GIT_AUTO_COMMIT=true
-      GIT_AUTO_PUSH=true
-
   - path: /etc/caddy/Caddyfile
     permissions: "0644"
     content: |
@@ -77,7 +56,11 @@ write_files:
       RemainAfterExit=yes
       WorkingDirectory=/opt/cloudops/agent
       EnvironmentFile=/etc/cloudops/env
+      ExecStartPre=/usr/bin/docker compose --env-file /etc/cloudops/env build agent
+      ExecStartPre=/usr/bin/docker compose --env-file /etc/cloudops/env run --rm agent-data-init
       ExecStart=/usr/bin/env LEGACY_MISSION_ENABLED=false LIVING_SYSTEM_ENABLED=false WATCHDOG_PRODUCT_SERVICES=false /usr/bin/docker compose --env-file /etc/cloudops/env up -d --build --wait --wait-timeout 180
+      ExecReload=/usr/bin/docker compose --env-file /etc/cloudops/env build agent
+      ExecReload=/usr/bin/docker compose --env-file /etc/cloudops/env run --rm agent-data-init
       ExecReload=/usr/bin/env LEGACY_MISSION_ENABLED=false LIVING_SYSTEM_ENABLED=false WATCHDOG_PRODUCT_SERVICES=false /usr/bin/docker compose --env-file /etc/cloudops/env up -d --build --wait --wait-timeout 180
       ExecStop=/usr/bin/docker compose --env-file /etc/cloudops/env down
       TimeoutStartSec=0
@@ -94,7 +77,46 @@ write_files:
       set -euo pipefail
       REPO_URL="${git_repo_url}"
       BRANCH="${git_branch}"
+      PROJECT_ID="${project_id}"
+      RUNTIME_ENV_SECRET="${runtime_env_secret_name}"
       DEST=/opt/cloudops
+
+      load_runtime_environment() {
+        local token
+        umask 077
+        install -d -m 700 /etc/cloudops
+        for attempt in $(seq 1 12); do
+          token="$(curl -fsS -H 'Metadata-Flavor: Google' \
+            http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token \
+            2>/dev/null | jq -er '.access_token' 2>/dev/null)" || token=""
+          if [[ -n "$${token}" ]] && curl -fsS \
+            -H "Authorization: Bearer $${token}" \
+            "https://secretmanager.googleapis.com/v1/projects/$${PROJECT_ID}/secrets/$${RUNTIME_ENV_SECRET}/versions/latest:access" \
+            2>/dev/null | jq -er '.payload.data' 2>/dev/null | base64 --decode > /etc/cloudops/env.tmp; then
+            if grep -qx 'AGENT_PRODUCTION_MODE=true' /etc/cloudops/env.tmp \
+              && grep -qx 'SECRET_BACKEND=gcp' /etc/cloudops/env.tmp \
+              && grep -q '^BRIDGE_TOKEN=.' /etc/cloudops/env.tmp \
+              && grep -q '^AGENT_OPERATOR_KEYS=.' /etc/cloudops/env.tmp \
+              && grep -q '^GCP_PROJECT_ID=.' /etc/cloudops/env.tmp \
+              && grep -q '^DATABASE_URL=postgresql+psycopg://' /etc/cloudops/env.tmp \
+              && grep -qx 'BIGQUERY_ENABLED=true' /etc/cloudops/env.tmp \
+              && grep -q '^GCS_ARCHIVE_BUCKET=.' /etc/cloudops/env.tmp; then
+              chmod 600 /etc/cloudops/env.tmp
+              mv /etc/cloudops/env.tmp /etc/cloudops/env
+              return 0
+            fi
+            rm -f /etc/cloudops/env.tmp
+            echo "ERROR: runtime environment secret is incomplete or not a production profile." >&2
+            return 1
+          fi
+          sleep 5
+        done
+        rm -f /etc/cloudops/env.tmp
+        echo "ERROR: unable to load production environment from Secret Manager." >&2
+        return 1
+      }
+
+      load_runtime_environment
 
       mkdir -p /var/lib/cloudops/data
       # Mount persistent data disk if present (Google named cloudops-data)

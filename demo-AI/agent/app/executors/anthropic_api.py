@@ -1,7 +1,7 @@
-"""Anthropic HTTP API executor — DISABLED for this product.
+"""Anthropic HTTP coding executor — disabled.
 
-Brain is laptop Claude Code (subscription) via the bridge only.
-This module remains so imports do not break; every call refuses.
+Coding runs on the bridge. The workbench's optional, text-only inference
+adapter is separate and cannot execute coding packets.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ class AnthropicApiExecutor(Executor):
         return ExecutionResult(
             success=False,
             error=(
-                "Anthropic API is disabled. Connect the laptop Claude Code bridge "
+                "The Anthropic API coding executor is disabled. Connect the laptop Claude Code bridge "
                 "to the GCP VM agent (make bridge-prod). EXECUTOR_MODE=claude_code_local only."
             ),
             executor_name=self.name,

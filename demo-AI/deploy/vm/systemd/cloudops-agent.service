@@ -12,8 +12,12 @@ Type=oneshot
 RemainAfterExit=yes
 WorkingDirectory=/opt/cloudops/agent
 EnvironmentFile=-/etc/cloudops/env
+ExecStartPre=/usr/bin/docker compose --env-file /etc/cloudops/env build agent
+ExecStartPre=/usr/bin/docker compose --env-file /etc/cloudops/env run --rm agent-data-init
 ExecStart=/usr/bin/env LEGACY_MISSION_ENABLED=false LIVING_SYSTEM_ENABLED=false WATCHDOG_PRODUCT_SERVICES=false /usr/bin/docker compose --env-file /etc/cloudops/env up -d --build --wait --wait-timeout 180
 ExecStop=/usr/bin/docker compose --env-file /etc/cloudops/env down
+ExecReload=/usr/bin/docker compose --env-file /etc/cloudops/env build agent
+ExecReload=/usr/bin/docker compose --env-file /etc/cloudops/env run --rm agent-data-init
 ExecReload=/usr/bin/env LEGACY_MISSION_ENABLED=false LIVING_SYSTEM_ENABLED=false WATCHDOG_PRODUCT_SERVICES=false /usr/bin/docker compose --env-file /etc/cloudops/env up -d --build --wait --wait-timeout 180
 TimeoutStartSec=0
 

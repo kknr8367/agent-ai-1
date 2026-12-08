@@ -7,12 +7,14 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from . import __version__
-from .api import agents, approvals, bridge, company, health, jobs, living, operations, power, providers
+from .api import agents, approvals, bridge, company, health, jobs, living, operations, power, providers, workbench
 from .auth import log_operator_write, validate_operator_config
 from .config import get_settings
 from .db import SessionLocal, init_db
@@ -62,6 +64,13 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title="CloudOps Autodev Agent", version=__version__, lifespan=lifespan)
 
 
+@app.exception_handler(RequestValidationError)
+async def input_error(request: Request, exc: RequestValidationError):
+    if request.url.path.startswith(("/api/workbench/", "/api/approvals/")):
+        return JSONResponse({"detail": "Invalid request fields."}, status_code=422, headers={"Cache-Control": "no-store"})
+    return await request_validation_exception_handler(request, exc)
+
+
 @app.middleware("http")
 async def audit_operator(request: Request, call_next):
     code = 500
@@ -82,6 +91,7 @@ app.include_router(company.router)
 app.include_router(power.router)
 app.include_router(agents.router)
 app.include_router(providers.router)
+app.include_router(workbench.router)
 app.include_router(operations.router)
 app.include_router(operations.runner)
 

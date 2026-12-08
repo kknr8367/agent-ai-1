@@ -22,6 +22,11 @@ make bridge-awake       # caffeinate + bridge (macOS)
 
 Keep the laptop awake. Sleep = missions pause (by design).
 
+Optional worker capabilities: open-source security gates (gitleaks, Semgrep,
+OSV-Scanner, OWASP ZAP baseline) and allowlisted MCP tools (Playwright, GitHub
+read-only) for the audit roles. See the
+[Windows runbook](windows/README.md#enable-open-source-security-gates-optional).
+
 ## Bring-your-own provider (optional, off by default)
 
 Instead of Claude Code, the bridge can drive **any OpenAI-compatible provider**

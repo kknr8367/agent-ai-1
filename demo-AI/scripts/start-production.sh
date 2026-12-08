@@ -29,8 +29,6 @@ set +a
 
 export EXECUTOR_MODE=claude_code_local
 export DISABLE_ANTHROPIC_API=true
-export UNATTENDED_MODE=true
-export AUTO_APPROVE=true
 export LIVING_SYSTEM_ENABLED=false LEGACY_MISSION_ENABLED=false WATCHDOG_PRODUCT_SERVICES=false
 export WATCHDOG_ENABLED=true
 
@@ -50,7 +48,9 @@ for token in "${tokens[@]}"; do
 done
 
 echo "==> Agent control plane"
-(cd agent && docker compose --env-file ../.env up -d --build --wait --wait-timeout 180)
+(cd agent && docker compose --env-file ../.env build agent \
+  && docker compose --env-file ../.env run --rm agent-data-init \
+  && docker compose --env-file ../.env up -d --build --wait --wait-timeout 180)
 
 curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:8080/health | python3 -m json.tool
 curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:3100/ >/dev/null

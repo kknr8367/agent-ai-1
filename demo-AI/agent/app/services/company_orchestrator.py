@@ -11,7 +11,10 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
+from ..policies import get_policy_engine
 from ..models import (
+    Approval,
+    ApprovalKind,
     CompanyGoal,
     CompanyWorkItem,
     Job,
@@ -26,15 +29,35 @@ from ..models import (
 from ..executors.claude_code_local import ClaudeCodeLocalExecutor
 from ..executors.openrouter import OpenRouterExecutor, openrouter_configured
 from ..executors.base import ExecutionResult
-from .orchestrator import _run_async
+from .orchestrator import Orchestrator, _run_async
 from .company_org import load_org, next_role, role_prompt
-from .company_workflows import MAX_FAILURES, MODES, QUALITY_CHECKS, ROLE_BRIEFS, WORKFLOWS, following_role
+from .company_workflows import (
+    AUDIT_MAX_ROUNDS, AUDIT_WORKFLOW, BRIDGE_ONLY_ROLES, MAX_FAILURES, MODES, QUALITY_CHECKS, ROLE_BRIEFS,
+    SECURITY_CHECKS, WORKFLOWS, WRITER_ROLES, following_role,
+)
 from .product_autopilot import WORKFLOW as AUTOPILOT_WORKFLOW, schedule as schedule_autopilot
+from .repository_names import display_remote
 from .worker_status import worker_ready
 
 log = logging.getLogger("company")
 
 _tick_lock = Lock()
+
+# A role that needs a human decision stops and emits this line; the loop turns it
+# into a Mission Control approval and parks the goal until someone decides.
+APPROVAL_REQUEST = re.compile(
+    r"^APPROVAL_REQUIRED:\s*(secrets|iam|deploy_prod|dangerous_command|general)\s*:\s*(\S.{6,238}\S)\s*$",
+    re.MULTILINE,
+)
+APPROVAL_PROTOCOL = (
+    "\n## Human approval\n"
+    "If you cannot continue without a human decision (a credential you do not have, an IAM or "
+    "permission change, a production action, a destructive or irreversible operation, or a spend "
+    "or scope decision), stop without making that change and output exactly one line:\n"
+    "APPROVAL_REQUIRED: <secrets|iam|deploy_prod|dangerous_command|general>: <one-sentence request>\n"
+    "Then explain what you need and why. Never invent, guess or search for credentials. A human "
+    "decides in Mission Control and this step runs again with that decision.\n"
+)
 
 
 def product_subdir(path: Path, workspace: Path) -> str:
@@ -52,6 +75,7 @@ class CompanyOrchestrator:
     def __init__(self, db: Session):
         self.db = db
         self.settings = get_settings()
+        self.policy = get_policy_engine()
 
     def overview(self) -> dict[str, Any]:
         org = load_org()
@@ -75,7 +99,7 @@ class CompanyOrchestrator:
                     "slug": p.slug,
                     "root_path": p.root_path,
                     "status": p.status,
-                    "git_url": p.git_url,
+                    "git_url": display_remote(p.git_url),
                     "code": {
                         "languages": (p.meta or {}).get("languages", {}),
                         "manifests": (p.meta or {}).get("manifests", []),
@@ -122,6 +146,8 @@ class CompanyOrchestrator:
     ) -> Product:
         """Hand the company a product once — it indexes and starts managing it."""
         settings = self.settings
+        if git_url != display_remote(git_url):
+            raise ValueError("Supply a Git remote without credentials, query parameters or fragments.")
         slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "product"
         path = Path(root_path) if root_path else settings.workspace
         if not path.is_absolute():
@@ -289,6 +315,10 @@ class CompanyOrchestrator:
         actions: list[dict[str, Any]] = []
         if applied:
             actions.append({"applied_packets": applied})
+        actions.extend(self._reconcile_approvals())
+        paused = self._spend_pause_reason()
+        if paused:
+            return {"acted": bool(actions), "reason": paused, "actions": actions[:20], "goals": 0}
         if bridge_online:
             scheduled = schedule_autopilot(
                 self.db, worker_ready=worker_ready(self.db, self.settings.bridge_heartbeat_ttl_seconds, qa=True),
@@ -336,6 +366,75 @@ class CompanyOrchestrator:
             "goals": len(goals),
         }
 
+    def _reconcile_approvals(self) -> list[dict[str, Any]]:
+        """Resume or block goals parked on a human decision made in Mission Control."""
+        waiting = self.db.query(CompanyGoal).filter(CompanyGoal.status == "awaiting_approval").all()
+        if not waiting:
+            return []
+        orch = Orchestrator(self.db)
+        auto_low_risk = self.settings.auto_approve_low_risk or (
+            self.settings.unattended_mode and self.settings.auto_approve
+        )
+        actions: list[dict[str, Any]] = []
+        for goal in waiting:
+            meta = dict(goal.meta or {})
+            approval = self.db.get(Approval, meta.get("approval_id")) if meta.get("approval_id") else None
+            if approval is None:
+                goal.status = "blocked"
+                goal.meta = {**meta, "blocker": "The approval this goal was waiting on no longer exists."}
+                continue
+            kind = approval.kind.value if hasattr(approval.kind, "value") else str(approval.kind)
+            if approval.status == "pending" and auto_low_risk and orch.policy.auto_approvable(kind):
+                orch.approve(approval.id, True, "autopilot-low-risk", "auto-approved (low-risk)")
+            if approval.status == "pending":
+                continue
+            meta.pop("approval_id", None)
+            if approval.status == "approved":
+                goal.status = "active"
+                meta.pop("blocker", None)
+                meta["human_decision"] = (
+                    f"Approved by {approval.decided_by}: {approval.title}\n{(approval.details or '')[-1500:]}"
+                )
+            else:
+                goal.status = "blocked"
+                meta["blocker"] = f"Rejected by {approval.decided_by}: {approval.title}"
+            goal.meta = meta
+            goal.updated_at = utcnow()
+            actions.append({"acted": True, "goal_id": goal.id, "approval_id": approval.id,
+                            "decision": approval.status})
+        self.db.commit()
+        return actions
+
+    def _spend_pause_reason(self) -> str:
+        """Pause new company work over the daily cap until a human approves today's override."""
+        from datetime import datetime, timezone
+
+        orch = Orchestrator(self.db)
+        violation = orch.policy.check_spend(orch.daily_spend())
+        if not violation or not violation.requires_approval:
+            return ""
+        today = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+        latest = (
+            self.db.query(Approval)
+            .filter(Approval.kind == ApprovalKind.spend_override, Approval.created_at >= today)
+            .order_by(Approval.id.desc())
+            .first()
+        )
+        if latest and latest.status == "approved":
+            return ""
+        if latest is None:
+            self.db.add(Approval(
+                kind=ApprovalKind.spend_override,
+                title="Daily spend cap reached: approve to continue today",
+                details=f"{violation.message} New company work is paused until a release manager approves "
+                        "an override for today. In-flight results are still recorded.",
+            ))
+            self.db.commit()
+            return f"Paused: {violation.message} Approve the spend override in Approvals to continue."
+        if latest.status == "rejected":
+            return f"Paused for today: {violation.message} The spend override was rejected."
+        return f"Paused: {violation.message} Approve the spend override in Approvals to continue."
+
     def _start_role_step(
         self, product: Product, goal: CompanyGoal, role: str, *, bridge_online: bool
     ) -> dict[str, Any]:
@@ -364,6 +463,12 @@ class CompanyOrchestrator:
             + "\n".join(f"- {criterion}" for criterion in goal.acceptance or [])
             + "\nReport evidence, limitations and the next action. Do not claim production state you cannot verify."
         )
+        prompt += APPROVAL_PROTOCOL
+        meta = dict(goal.meta or {})
+        decision = meta.pop("human_decision", None)
+        if decision:
+            prompt += f"\n## Human decision\n{decision}\nContinue the step using this decision.\n"
+            goal.meta = meta
 
         item = CompanyWorkItem(
             product_id=product.id,
@@ -387,7 +492,18 @@ class CompanyOrchestrator:
         mode = MODES.get(role, "report")
         if item.task_id:
             return {"acted": False, "reason": f"{role} packet in flight", "work_item_id": item.id}
-        if mode == "report" and openrouter_configured():
+        if mode == "report" and role == "gap_planner":
+            from .audit_graph import langgraph_enabled, run_gap_planner
+
+            if langgraph_enabled():
+                task = self._enqueue_openrouter(
+                    item, product, runner=lambda prompt: run_gap_planner(prompt, self._openrouter_complete(product)),
+                )
+                item.task_id = task.id
+                item.status = "running"
+                self.db.commit()
+                return {"acted": True, "reason": "LangGraph gap planning", "task_id": task.id}
+        if mode == "report" and role not in BRIDGE_ONLY_ROLES and openrouter_configured():
             task = self._enqueue_openrouter(item, product)
             item.task_id = task.id
             item.status = "running"
@@ -412,7 +528,13 @@ class CompanyOrchestrator:
         self.db.commit()
         return {"acted": True, "reason": f"enqueued Claude Code for {role}", "task_id": task.id}
 
-    def _enqueue_openrouter(self, item: CompanyWorkItem, product: Product) -> Task:
+    def _openrouter_complete(self, product: Product):  # type: ignore[no-untyped-def]
+        def complete(prompt: str) -> ExecutionResult:
+            return _run_async(OpenRouterExecutor().run(prompt, cwd=product.root_path, task_id=0,
+                                                       meta={"title": "gap_planner"}))
+        return complete
+
+    def _enqueue_openrouter(self, item: CompanyWorkItem, product: Product, runner=None) -> Task:  # type: ignore[no-untyped-def]
         """Run a report role now and persist a normal completed packet for the workflow."""
         job = self._company_job()
         task = Task(
@@ -430,12 +552,14 @@ class CompanyOrchestrator:
         )
         self.db.add(task)
         self.db.flush()
-        result: ExecutionResult = _run_async(OpenRouterExecutor().run(
+        result: ExecutionResult = runner(item.prompt) if runner else _run_async(OpenRouterExecutor().run(
             item.prompt,
             cwd=product.root_path,
             task_id=task.id,
             meta={"title": item.title},
         ))
+        if runner:
+            task.executor = result.executor_name or "openrouter"
         packet = WorkPacket(
             task_id=task.id,
             status="done",
@@ -456,7 +580,7 @@ class CompanyOrchestrator:
             self.db.add(SpendLedger(
                 day=datetime.now(timezone.utc).strftime("%Y-%m-%d"),
                 amount_usd=result.cost_usd,
-                note=f"openrouter:{item.role}",
+                note=f"{task.executor or 'openrouter'}:{item.role}",
                 task_id=task.id,
             ))
         return task
@@ -492,7 +616,7 @@ class CompanyOrchestrator:
             build = (
                 self.db.query(CompanyWorkItem)
                 .filter_by(goal_id=item.goal_id, status="done")
-                .filter(CompanyWorkItem.role.in_(["senior_dev", "defensive_fix", "continuous_dev"]))
+                .filter(CompanyWorkItem.role.in_(WRITER_ROLES))
                 .order_by(CompanyWorkItem.id.desc()).first()
             )
             if build:
@@ -547,6 +671,33 @@ class CompanyOrchestrator:
             goal = self.db.get(CompanyGoal, item.goal_id) if item and item.goal_id else None
             workflow = (goal.meta or {}).get("workflow") if goal else None
             error = (result.get("stderr") or "")[-1000:] if not result.get("success") else ""
+            request = (
+                APPROVAL_REQUEST.search(stdout)
+                if result.get("success") and not artifacts.get("dry_run") and not artifacts.get("claude_missing")
+                else None
+            )
+            if request and item and goal:
+                kind, reason = request.groups()
+                approval = Approval(
+                    kind=ApprovalKind(kind),
+                    title=f"{goal.title[:120]}: {reason}"[:256],
+                    details=f"Requested by the {item.role} role for goal #{goal.id}.\n\n{stdout[:3000]}",
+                )
+                self.db.add(approval)
+                self.db.flush()
+                packet.status = "applied"
+                task.status = TaskStatus.completed
+                task.finished_at = utcnow()
+                task.result = {"stdout": stdout[:12000], "error": "", "approval_id": approval.id}
+                item.result = {"success": True, "stdout": stdout[:12000], "error": "",
+                               "artifacts": artifacts, "approval_id": approval.id}
+                item.status = "done"
+                goal.status = "awaiting_approval"
+                goal.meta = {**(goal.meta or {}), "approval_id": approval.id}
+                goal.updated_at = utcnow()
+                self.db.commit()
+                count += 1
+                continue
             if artifacts.get("dry_run") or artifacts.get("claude_missing"):
                 error = "Claude Code did not run (dry-run or unavailable)."
             elif not result.get("success"):
@@ -555,19 +706,24 @@ class CompanyOrchestrator:
                 error = "Claude Code returned no evidence."
             elif mode == "checks":
                 checks = artifacts.get("checks")
+                ids = ({check.get("id") for check in checks if isinstance(check, dict)}
+                       if isinstance(checks, list) else set())
                 if (
                     not isinstance(checks, list)
                     or not all(isinstance(check, dict) and isinstance(check.get("id"), str)
                                and type(check.get("exit_code")) is int and check["exit_code"] == 0 for check in checks)
-                    or len(checks) != len({check["id"] for check in checks})
-                    or {check["id"] for check in checks} not in (QUALITY_CHECKS, {"target_qa"})
+                    or len(checks) != len(ids)
+                    or (ids - SECURITY_CHECKS) not in (QUALITY_CHECKS, {"target_qa"})
                     or not (packet.payload or {}).get("revision")
                     or artifacts.get("revision") != packet.payload["revision"]
                 ):
                     error = "Automated verification requires all measured checks to pass on the pinned revision."
+                elif not self.settings.required_checks <= ids:
+                    missing = ", ".join(sorted(self.settings.required_checks - ids))
+                    error = f"Required security checks did not run on this revision: {missing}."
             elif item and item.role == "qa" and stdout.splitlines()[0].strip() != "VERDICT: PASS":
                 error = "QA did not report a passing verdict. See the report for the test results."
-            elif workflow == AUTOPILOT_WORKFLOW and item and item.role in {"qc", "devops"} and (
+            elif workflow in {AUTOPILOT_WORKFLOW, AUDIT_WORKFLOW} and item and item.role in {"qc", "devops"} and (
                 not (packet.payload or {}).get("revision") or artifacts.get("revision") != packet.payload["revision"]
             ):
                 error = "Review was not tied to the verified Git revision."
@@ -575,7 +731,8 @@ class CompanyOrchestrator:
                 publish = artifacts.get("git_publish") or {}
                 if not (publish.get("published") or publish.get("clean")):
                     error = "The change was not published. Check Windows bridge logs and Git configuration."
-                elif workflow == AUTOPILOT_WORKFLOW and not re.fullmatch(r"[a-f0-9]{40}", str(artifacts.get("revision") or "")):
+                elif workflow in {AUTOPILOT_WORKFLOW, AUDIT_WORKFLOW} and not re.fullmatch(
+                        r"[a-f0-9]{40}", str(artifacts.get("revision") or "")):
                     error = "The candidate did not return a valid Git revision."
             success = not error
             packet.status = "applied"
@@ -601,6 +758,10 @@ class CompanyOrchestrator:
                     meta.pop("blocker", None)
                     goal.meta = meta
                     goal.updated_at = utcnow()
+                    if goal.status == "done":
+                        self._queue_audit_round(goal)
+                        self._maybe_auto_deploy_staging(goal)
+                        self._maybe_prepare_direct_prod_request(goal)
                 elif goal and not success:
                     meta = dict(goal.meta or {})
                     failures = int(meta.get("failures", 0)) + 1
@@ -612,18 +773,111 @@ class CompanyOrchestrator:
                         goal.current_role = "senior_dev"
                     elif item.role == "qa_automation" and meta.get("workflow") == "defensive_repair":
                         goal.current_role = "defensive_fix"
-                    elif item.role == "qa_automation" and meta.get("workflow") == AUTOPILOT_WORKFLOW:
+                    elif item.role == "qa_automation" and meta.get("workflow") in {AUTOPILOT_WORKFLOW, AUDIT_WORKFLOW}:
                         checks = artifacts.get("checks")
                         repairable = checks if isinstance(checks, list) else []
                         pinned = (packet.payload or {}).get("revision")
                         if pinned and artifacts.get("revision") == pinned and any(
-                                isinstance(check, dict) and check.get("id") in {"backend", "console_build", "product_build", "ui_smoke", "target_qa"}
+                                isinstance(check, dict) and check.get("id") in (
+                                    {"backend", "console_build", "product_build", "ui_smoke", "target_qa"} | SECURITY_CHECKS)
                                 and type(check.get("exit_code")) is int and check["exit_code"] != 0
                                 for check in repairable):
-                            goal.current_role = "continuous_dev"
+                            goal.current_role = ("continuous_dev" if meta.get("workflow") == AUTOPILOT_WORKFLOW
+                                                 else "senior_dev")
                         else:
                             goal.status = "blocked"
                     goal.updated_at = utcnow()
             self.db.commit()
             count += 1
         return count
+
+    def _queue_audit_round(self, goal: CompanyGoal) -> None:
+        """Start the next audit round while the planner still reports open gaps (bounded)."""
+        meta = goal.meta or {}
+        if meta.get("workflow") != AUDIT_WORKFLOW or not meta.get("continuous"):
+            return
+        current = int(meta.get("round", 1))
+        if current >= AUDIT_MAX_ROUNDS:
+            return
+        planner = (
+            self.db.query(CompanyWorkItem)
+            .filter_by(goal_id=goal.id, role="gap_planner", status="done")
+            .order_by(CompanyWorkItem.id.desc()).first()
+        )
+        found = re.findall(r"^\W*REMAINING_GAPS:\s*(\d+)\W*$", ((planner.result or {}).get("stdout") or "")
+                           if planner else "", re.MULTILINE)
+        if not found or int(found[-1]) == 0:
+            return
+        base = re.sub(r" \(round \d+\)$", "", goal.title)
+        self.db.add(CompanyGoal(
+            product_id=goal.product_id, title=f"{base} (round {current + 1})"[:256],
+            description=goal.description, status="active", priority=goal.priority,
+            current_role=WORKFLOWS[AUDIT_WORKFLOW][0], acceptance=goal.acceptance,
+            meta={"workflow": AUDIT_WORKFLOW, "continuous": True, "round": current + 1,
+                  "previous_goal_id": goal.id},
+        ))
+
+    def _goal_writer_artifacts(self, goal_id: int) -> dict[str, Any]:
+        writer = (
+            self.db.query(CompanyWorkItem)
+            .filter_by(goal_id=goal_id, status="done")
+            .filter(CompanyWorkItem.role.in_(WRITER_ROLES))
+            .order_by(CompanyWorkItem.id.desc()).first()
+        )
+        return ((writer.result or {}).get("artifacts") or {}) if writer else {}
+
+    def _maybe_auto_deploy_staging(self, goal: CompanyGoal) -> None:
+        """Queue a staging release automatically for a successfully completed,
+        fully-verified company goal. Two independent opt-ins are required: the
+        VM's AUTO_DEPLOY_STAGING setting and the policy file's
+        deploy.staging_allowed_without_approval. Production is never touched here
+        — only a separately-configured release policy (see operations.py) can
+        queue a production request, and that request still waits for a human
+        release manager's approval."""
+        meta = goal.meta or {}
+        if meta.get("workflow") not in {AUTOPILOT_WORKFLOW, AUDIT_WORKFLOW}:
+            return
+        if not (self.settings.auto_deploy_staging and self.policy.staging_auto_deploy_allowed()):
+            return
+        if not self.settings.ops_release_runner_token:
+            return
+        artifacts = self._goal_writer_artifacts(goal.id)
+        revision = artifacts.get("revision")
+        if not revision or not re.fullmatch(r"[a-f0-9]{40}", str(revision)):
+            return
+        from sqlalchemy.exc import IntegrityError
+
+        from .operations import new_run
+
+        try:
+            new_run(
+                self.db, "release", {"environment": "staging", "mode": "promote", "revision": revision},
+                evidence={"requested_by": "autopilot", "goal_id": goal.id,
+                         "changed_paths": artifacts.get("changed_paths") or []},
+            )
+        except IntegrityError:
+            self.db.rollback()  # a release is already queued or running; try again next cycle
+
+    def _maybe_prepare_direct_prod_request(self, goal: CompanyGoal) -> None:
+        """For operators who have explicitly declared (release policy
+        require_staging_success=False) that no staging environment exists. Uses
+        the same verified-commit signal as staging auto-deploy, but queues a
+        production request directly instead of waiting on a staging deploy that
+        will never happen. Still requires one release-manager click; this never
+        approves anything itself (see services.operations.prepare_production_request)."""
+        meta = goal.meta or {}
+        if meta.get("workflow") not in {AUTOPILOT_WORKFLOW, AUDIT_WORKFLOW}:
+            return
+        from .operations import get_or_init_release_policy, prepare_production_request
+
+        policy = get_or_init_release_policy(self.db)
+        if policy.require_staging_success or not policy.auto_promote_enabled:
+            return
+        artifacts = self._goal_writer_artifacts(goal.id)
+        revision = artifacts.get("revision")
+        if not revision or not re.fullmatch(r"[a-f0-9]{40}", str(revision)):
+            return
+        prepare_production_request(
+            self.db, revision=revision, changed_paths=artifacts.get("changed_paths") or [],
+            source=f"goal #{goal.id} (no staging configured)",
+        )

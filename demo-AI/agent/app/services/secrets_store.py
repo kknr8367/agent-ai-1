@@ -8,9 +8,8 @@ else:
 * never into the audit log (``auth.log_operator_write`` logs no request body),
 * never into task events or packet prompts.
 
-The approval row keeps only a *redacted reference* — the name, a short
-non-reversible fingerprint, and the length — so a human can confirm which value
-was captured without exposing it.
+The approval row keeps only a name and a random receipt. A password hash in
+shared approval history would enable offline guessing of low-entropy values.
 
 SECURITY NOTE
 -------------
@@ -21,14 +20,18 @@ written to the VM filesystem.
 
 from __future__ import annotations
 
-import hashlib
+import base64
 import json
 import os
 import re
+import secrets
 import threading
+from tempfile import NamedTemporaryFile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from ..config import get_settings
 
@@ -42,18 +45,64 @@ def _store_file() -> Path:
     return get_settings().data_path / _FILENAME
 
 
-def fingerprint(value: str) -> str:
-    """Short, non-reversible id so a human can confirm *which* value was stored
-    without ever seeing it."""
-    return hashlib.sha256(value.encode("utf-8")).hexdigest()[:12]
-
-
 def _load(path: Path) -> dict[str, Any]:
     try:
         parsed = json.loads(path.read_text("utf-8"))
-    except (FileNotFoundError, ValueError):
+    except FileNotFoundError:
         return {}
-    return parsed if isinstance(parsed, dict) else {}
+    if not isinstance(parsed, dict):
+        raise RuntimeError("Local approval store is corrupt")
+    return parsed
+
+
+def _dev_cipher(path: Path, *, create: bool = False) -> AESGCM:
+    """Legacy dev-only key. Atomic publication even when multiple workers first start."""
+    key_path = path.with_suffix(".key")
+    try:
+        key = key_path.read_bytes()
+    except FileNotFoundError:
+        if not create:
+            raise RuntimeError("Restore the local approval encryption key to read existing secrets.") from None
+        with NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+            tmp.write(os.urandom(32))
+        try:
+            try:
+                os.link(tmp.name, key_path)
+            except FileExistsError:
+                pass
+        finally:
+            os.unlink(tmp.name)
+        key = key_path.read_bytes()
+    return AESGCM(key)
+
+
+def _save(path: Path, data: dict) -> None:
+    with NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8", delete=False) as tmp:
+        try:
+            json.dump(data, tmp)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        except BaseException:
+            tmp.close()
+            os.unlink(tmp.name)
+            raise
+    try:
+        os.replace(tmp.name, path)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
+
+
+def _seal_legacy(path: Path, data: dict) -> bool:
+    old = [(name, entry) for name, entry in data.items() if isinstance(entry, dict) and "value" in entry]
+    if not old:
+        return False
+    cipher = _dev_cipher(path, create=not any(isinstance(v, dict) and "sealed" in v for v in data.values()))
+    for name, entry in old:
+        nonce = os.urandom(12)
+        entry["sealed"] = base64.b64encode(nonce + cipher.encrypt(
+            nonce, entry.pop("value").encode(), name.encode()
+        )).decode()
+    return True
 
 
 def _settings():
@@ -116,7 +165,7 @@ def store_secret(name: str, value: str) -> dict[str, Any]:
 
     ref = {
         "name": name,
-        "fingerprint": fingerprint(value),
+        "fingerprint": secrets.token_hex(16),  # legacy metadata field; new receipts are unrelated to the value
         "length": len(value),
         "stored_at": datetime.now(timezone.utc).isoformat(),
     }
@@ -128,13 +177,8 @@ def store_secret(name: str, value: str) -> dict[str, Any]:
     with _LOCAL_LOCK:
         data = _load(path)
         data[name] = {**ref, "value": value}
-        tmp = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
-        tmp.write_text(json.dumps(data, indent=2), "utf-8")
-        try:  # best-effort owner-only perms (no-op on Windows)
-            os.chmod(tmp, 0o600)
-        except OSError:
-            pass
-        os.replace(tmp, path)
+        _seal_legacy(path, data)
+        _save(path, data)
     return dict(ref)
 
 
@@ -151,8 +195,16 @@ def get_secret(name: str) -> str | None:
         except NotFound:
             return None
         return response.payload.data.decode("utf-8")
-    entry = _load(_store_file()).get(name)
-    return entry.get("value") if isinstance(entry, dict) else None
+    path = _store_file()
+    with _LOCAL_LOCK:
+        data = _load(path)
+        if _seal_legacy(path, data):
+            _save(path, data)
+        entry = data.get(name)
+        if not isinstance(entry, dict):
+            return None
+        blob = base64.b64decode(entry["sealed"], validate=True)
+        return _dev_cipher(path).decrypt(blob[:12], blob[12:], name.encode()).decode()
 
 
 def secret_ref(name: str) -> dict[str, Any] | None:

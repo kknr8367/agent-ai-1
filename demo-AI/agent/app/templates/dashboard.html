@@ -67,7 +67,8 @@
       <h1>CloudOps Phase 5 Living Agent</h1>
       <div class="muted">Self-heal · slice self-upgrade · Claude Code brain (Windows)</div>
     </div>
-    <div><a class="btn" href="{{ console_url }}">Open Mission Control</a></div>
+    <div class="actions"><a class="btn" href="{{ console_url.rstrip('/') }}/workbench">Open evidence workbench</a>
+      <a class="btn" href="{{ console_url }}">Open Mission Control</a></div>
   </header>
   <main>
     <section class="grid" id="stats"></section>
@@ -79,7 +80,9 @@
         <button class="secondary" onclick="seed()">Seed mission</button>
         <button class="secondary" onclick="load()">Refresh</button>
       </div>
-      <p class="muted" style="margin-top:0.75rem">Set <code>localStorage.agentToken</code> to your API token for actions.</p>
+      <form class="actions" id="access"><label>Agent API token <input name="token" type="password" autocomplete="off" required></label>
+        <button>Connect</button><button type="button" class="secondary" onclick="location.reload()">Disconnect</button></form>
+      <p class="muted">Legacy dashboard access lasts until this page is reloaded.</p>
     </section>
     <section class="card">
       <h2>Living system (research → slice → verify → rolling restart)</h2>
@@ -100,8 +103,22 @@
   </main>
   <div id="toast"></div>
   <script>
-    const token = () => localStorage.getItem('agentToken') || '';
-    const auth = () => token() ? { 'Authorization': 'Bearer ' + token() } : {};
+    let operatorToken = '';
+    try { localStorage.removeItem('agentToken'); sessionStorage.removeItem('agentToken'); } catch {}
+    const auth = () => operatorToken ? { 'Authorization': 'Bearer ' + operatorToken } : {};
+    document.getElementById('access').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const input = event.currentTarget.elements.token;
+      const value = input.value.trim();
+      input.value = '';
+      if (!window.isSecureContext) return toast('Open this dashboard over HTTPS or loopback before connecting.');
+      try {
+        const response = await fetch('/api/operations/identity', { headers: { Authorization: 'Bearer ' + value }, cache: 'no-store', redirect: 'error' });
+        if (!response.ok) return toast('Token not accepted');
+        operatorToken = value; await load();
+      } catch { toast('Agent unavailable'); }
+    });
+    const text = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     function toast(msg) {
       const el = document.getElementById('toast');
       el.textContent = msg; el.style.display = 'block';
@@ -110,16 +127,16 @@
     async function load() {
       const h = await fetch('/health').then(r => r.json());
       document.getElementById('stats').innerHTML = `
-        <div class="card"><h2>Status</h2><div class="val ${h.status==='ok'?'ok':''}">${h.status}</div></div>
+        <div class="card"><h2>Status</h2><div class="val ${h.status==='ok'?'ok':''}">${text(h.status)}</div></div>
         <div class="card"><h2>Bridge</h2><div class="val ${h.bridge_online?'ok':'warn'}">${h.bridge_online?'online':'offline'}</div></div>
-        <div class="card"><h2>Unfinished</h2><div class="val">${h.unfinished_tasks}</div></div>
-        <div class="card"><h2>Approvals</h2><div class="val ${h.pending_approvals?'warn':''}">${h.pending_approvals}</div></div>
-        <div class="card"><h2>Spend today</h2><div class="val">$${h.daily_spend_usd.toFixed(2)} / ${h.daily_spend_cap_usd}</div></div>
-        <div class="card"><h2>Brain</h2><div class="val" style="font-size:1rem">${h.brain||h.executor_mode}</div></div>
+        <div class="card"><h2>Unfinished</h2><div class="val">${text(h.unfinished_tasks)}</div></div>
+        <div class="card"><h2>Approvals</h2><div class="val ${h.pending_approvals?'warn':''}">${text(h.pending_approvals)}</div></div>
+        <div class="card"><h2>Spend today</h2><div class="val">$${h.daily_spend_usd.toFixed(2)} / ${text(h.daily_spend_cap_usd)}</div></div>
+        <div class="card"><h2>Brain</h2><div class="val" style="font-size:1rem">${text(h.brain||h.executor_mode)}</div></div>
         <div class="card"><h2>Living</h2><div class="val ${h.living_system_enabled?'ok':'warn'}" style="font-size:1rem">${h.living_system_enabled?'on':'off'}</div></div>`;
 
-      if (!token()) {
-        document.getElementById('tasks').innerHTML = '<p class="muted">Set localStorage.agentToken to view tasks.</p>';
+      if (!operatorToken) {
+        document.getElementById('tasks').innerHTML = '<p class="muted">Enter the operator token to view tasks.</p>';
         document.getElementById('approvals').innerHTML = '';
         document.getElementById('bridge').innerHTML = '<p class="muted">Health shows bridge; details need token.</p>';
         document.getElementById('living').innerHTML = '<p class="muted">Token required for living status.</p>';
@@ -127,28 +144,28 @@
       }
       const living = await fetch('/api/living/status', { headers: auth() }).then(r => r.json());
       document.getElementById('living').innerHTML = `
-        <p>Phase: <code>${living.phase}</code> · Cycle: <strong>${living.cycle}</strong> · Module: <code>${(living.current_module&&living.current_module.id)||'—'}</code></p>
-        <p class="muted">Versions: ${JSON.stringify(living.module_versions||{})}</p>
-        <pre style="white-space:pre-wrap;font-size:0.8rem;color:var(--muted)">${(living.history_tail||[]).slice(-5).map(x=>x.msg).join('\\n')||'No history yet'}</pre>`;
+        <p>Phase: <code>${text(living.phase)}</code> · Cycle: <strong>${text(living.cycle)}</strong> · Module: <code>${text(living.current_module?.id||'—')}</code></p>
+        <p class="muted">Versions: ${text(JSON.stringify(living.module_versions||{}))}</p>
+        <pre style="white-space:pre-wrap;font-size:0.8rem;color:var(--muted)">${text((living.history_tail||[]).slice(-5).map(x=>x.msg).join('\n')||'No history yet')}</pre>`;
       const tasks = await fetch('/api/tasks', { headers: auth() }).then(r => r.json());
       const active = tasks.filter(t => !['completed','cancelled'].includes(t.status));
       document.getElementById('tasks').innerHTML = active.length ? `<table>
         <tr><th>ID</th><th>Title</th><th>Phase</th><th>Status</th><th>Attempt</th></tr>
-        ${active.map(t => `<tr><td>${t.id}</td><td>${t.title}</td><td><code>${t.phase}</code></td><td>${t.status}</td><td>${t.attempt}/${t.max_attempts}</td></tr>`).join('')}
+        ${active.map(t => `<tr><td>${text(t.id)}</td><td>${text(t.title)}</td><td><code>${text(t.phase)}</code></td><td>${text(t.status)}</td><td>${text(t.attempt)}/${text(t.max_attempts)}</td></tr>`).join('')}
       </table>` : '<p class="muted">No active tasks</p>';
 
       const approvals = await fetch('/api/approvals', { headers: auth() }).then(r => r.json());
       document.getElementById('approvals').innerHTML = approvals.length ? `<table>
         <tr><th>ID</th><th>Kind</th><th>Title</th><th></th></tr>
-        ${approvals.map(a => `<tr><td>${a.id}</td><td>${a.kind}</td><td>${a.title}</td>
-          <td><button onclick="decide(${a.id},true)">Approve</button>
-              <button class="danger" onclick="decide(${a.id},false)">Reject</button></td></tr>`).join('')}
+        ${approvals.map(a => `<tr><td>${Number(a.id)}</td><td>${text(a.kind)}</td><td>${text(a.title)}</td>
+          <td><button onclick="decide(${Number(a.id)},true)">Approve</button>
+              <button class="danger" onclick="decide(${Number(a.id)},false)">Reject</button></td></tr>`).join('')}
       </table>` : '<p class="muted">No pending approvals</p>';
 
       const br = await fetch('/api/bridge/status', { headers: auth() }).then(r => r.json());
-      document.getElementById('bridge').innerHTML = `<p>Queued packets: <strong>${br.queued_packets}</strong> · Claimed: <strong>${br.claimed_packets}</strong></p>
+      document.getElementById('bridge').innerHTML = `<p>Queued packets: <strong>${text(br.queued_packets)}</strong> · Claimed: <strong>${text(br.claimed_packets)}</strong></p>
         <table><tr><th>Client</th><th>Host</th><th>Status</th><th>Last heartbeat</th></tr>
-        ${(br.sessions||[]).map(s => `<tr><td>${s.client_id}</td><td>${s.hostname}</td><td>${s.status}</td><td>${s.last_heartbeat||''}</td></tr>`).join('') || '<tr><td colspan=4 class="muted">No bridge sessions</td></tr>'}
+        ${(br.sessions||[]).map(s => `<tr><td>${text(s.client_id)}</td><td>${text(s.hostname)}</td><td>${text(s.status)}</td><td>${text(s.last_heartbeat)}</td></tr>`).join('') || '<tr><td colspan=4 class="muted">No bridge sessions</td></tr>'}
         </table>`;
     }
     async function tick() {

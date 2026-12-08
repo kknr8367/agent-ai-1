@@ -32,11 +32,25 @@ BIGQUERY_AUDIT_TABLE=operator_audit
 GCS_ARCHIVE_BUCKET=your-private-agent-archive
 ```
 
-`viewer` can read reports, `operator` can run workflows and request staging releases, and `release_manager` can also request or cancel production releases if separately enabled. Keep the runner key distinct from the bridge and operator keys. The legacy shared operator key stops working once named entries are configured. Mission Control remembers keys for the current browser tab. Remove or replace a digest and reload the agent to revoke access. This is individual key access over IAP, not federated SSO. Keep company workflow roles (CEO, QA, etc.) distinct from operator access roles.
+`viewer` can read reports, `operator` can run workflows and request staging releases, and `release_manager` can also request or cancel production releases if separately enabled. A production release request waits in `awaiting_approval` with a linked `deploy_prod` approval; a **different** release manager must approve it before the host runner can claim it, and rejecting it cancels the request. Provision at least two named release managers if production releases are in scope. Keep the runner key distinct from the bridge and operator keys. The legacy shared operator key stops working once named entries are configured. Mission Control uses an HttpOnly browser session cookie for its same-origin operator proxy. Remove or replace a digest and reload the agent to revoke access. This is individual key access over IAP, not federated SSO. Keep company workflow roles (CEO, QA, etc.) distinct from operator access roles.
 
 Grant the VM workload identity access only to the agent-owned Secret Manager
 namespace. Do not mount service-account keys. Production startup rejects the
 local JSON secret backend.
+
+To enable the [Evidence workbench](../../WORKBENCH.md), provision a separate
+`WORKBENCH_VAULT_KEY` (base64-encoded random 32 bytes) in the API environment.
+Keep that secret outside the application-writable approval secret namespace
+and back it up separately. Restore the matching key along with the encrypted
+workbench records. Stable named identities scope the vault; don't reassign a
+departing operator's name. Allow the public-source reader only public egress;
+the optional PostgreSQL check needs access only to its configured destination.
+
+Production deployment profiles default `UNATTENDED_MODE`, `AUTO_APPROVE`, and
+`AUTO_APPROVE_LOW_RISK` to `false`; the startup script preserves values explicitly
+set in the protected environment file. Keep them disabled unless routine low-risk
+automation is an intentional, reviewed decision. Secrets, IAM, production
+promotion, dangerous commands, and spend overrides always require a human.
 
 If OpenRouter reasoning is enabled, store the rotated credential under the
 `OPENROUTER_SECRET_NAME` secret (default `openrouter-api-key`) and grant only
@@ -56,7 +70,32 @@ it with `bq query --use_legacy_sql=false`. Grant the VM identity only BigQuery
 data editor on that dataset and object creator on the archive bucket. Configure
 bucket retention, versioning, lifecycle rules, and a separate restore identity.
 
-For a new VM, export `BRIDGE_TOKEN` and `AGENT_OPERATOR_KEYS` and run the [VM deployment](README.md) from the reviewed Git checkout. On an existing VM, the deploy script preserves `/etc/cloudops/env`; update the profile there and reload the service. In production the service mounts only the target folder read-only; publication happens on the Windows worker. Keep the agent and console ports on loopback. Provision Git access for the Windows task and protect the product's default and release branches.
+For a new VM, provide `BRIDGE_TOKEN`, `AGENT_OPERATOR_KEYS`, `DATABASE_URL`,
+`GCP_PROJECT_ID`, and `GCS_ARCHIVE_BUCKET` to the [VM deployment](README.md)
+from the reviewed Git checkout. The deploy script writes a production profile
+with PostgreSQL, GCP Secret Manager, BigQuery audit delivery, and GCS archives;
+it fails before deployment if required production settings are absent. URL-encode
+special characters in the database URL. On an existing VM, the deploy script
+preserves `/etc/cloudops/env`; update the profile there and reload the service.
+In production the service mounts only the target folder read-only; publication
+happens on the Windows worker. Keep the agent and console ports on loopback.
+Provision Git access for the Windows task and protect the product's default and
+release branches.
+
+The agent container runs as a dedicated non-root user (UID 10001) with a
+read-only root filesystem and all Linux capabilities dropped; only the data
+volume and a small `/tmp` are writable. Every start and reload first runs the
+one-shot `agent-data-init` service to repair data-volume ownership, including
+volumes created by earlier root-run releases.
+
+The Terraform VM bootstrap uses a different, safer secret path: create a
+Secret Manager secret containing the complete production environment file,
+set `runtime_env_secret_name` in `terraform.tfvars`, and grant no secret values
+through Terraform variables or instance metadata. Terraform grants the VM
+identity access only to that runtime-environment secret. Create the BigQuery
+dataset/table, private archive bucket, and any additional application secrets
+before enabling the production service. Public HTTPS is disabled by default;
+enabling it requires a domain and restricted CIDRs.
 
 ## Archives and recovery
 

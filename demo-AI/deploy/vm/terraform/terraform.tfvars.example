@@ -7,13 +7,13 @@ machine_type = "e2-standard-2"
 git_repo_url = "https://github.com/YOUR_ORG/demo-AI.git"
 git_branch   = "main"
 
-bridge_token = "generate-a-long-random-bridge-token"
-api_token    = "generate-a-long-random-api-token"
-
-# Brain is laptop Claude Code via bridge — leave API empty / unused
-executor_mode     = "claude_code_local"
-anthropic_api_key = ""
+# Create this Secret Manager secret first. Its payload must be a complete,
+# validated production /etc/cloudops/env file. Secret values do not belong in
+# Terraform variables, state, or VM metadata.
+runtime_env_secret_name = "cloudops-agent-runtime-env"
 
 enable_caddy         = false
 enable_public_https  = false
 domain               = ""
+# Leave empty unless public HTTPS is explicitly required; then use narrow CIDRs.
+allowed_cidr_blocks  = []

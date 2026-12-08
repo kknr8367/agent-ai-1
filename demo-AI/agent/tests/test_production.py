@@ -14,6 +14,27 @@ from app.config import Settings
 from app.db import Base, create_db_engine
 
 
+def test_agent_compose_uses_non_root_read_only_runtime():
+    import yaml
+
+    root = Path(__file__).resolve().parents[2]
+    services = yaml.safe_load((root / "agent/docker-compose.yml").read_text(encoding="utf-8"))["services"]
+    agent = services["agent"]
+    initializer = services["agent-data-init"]
+
+    assert agent["user"] == "10001:10001"
+    assert agent["read_only"] is True
+    assert "ALL" in agent["cap_drop"]
+    assert agent["environment"]["TMPDIR"] == "/app/data/tmp"
+    # The initializer must never be started by a plain `up --wait`.
+    assert initializer["profiles"] == ["init"]
+    assert initializer["user"] == "0:0"
+    assert "chown -R 10001:10001 /app/data" in initializer["command"][0]
+    for path in ("deploy/vm/systemd/cloudops-agent.service", "deploy/vm/cloud-init.yaml",
+                 "scripts/start-production.sh"):
+        assert "run --rm agent-data-init" in (root / path).read_text(encoding="utf-8"), path
+
+
 def test_production_validation_rejects_bad_credentials_and_legacy_loops():
     bridge_token = "b" * 44
     operators = [{"name": "ops@example.test", "role": "operator", "sha256": hashlib.sha256(b"a" * 44).hexdigest()}]
@@ -41,6 +62,27 @@ def test_production_validation_rejects_bad_credentials_and_legacy_loops():
         validate_operator_config(config.model_copy(update={"bigquery_enabled": False}))
     with pytest.raises(ValueError, match="GCS"):
         validate_operator_config(config.model_copy(update={"gcs_archive_bucket": None}))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="VM deployment runner uses Linux shell")
+def test_vm_deploy_requires_production_data_plane_before_upload():
+    root = Path(__file__).resolve().parents[2]
+    operators = [{"name": "ops@example.test", "role": "operator",
+                  "sha256": hashlib.sha256(b"a" * 44).hexdigest()}]
+    env = {
+        **os.environ,
+        "BRIDGE_TOKEN": "b" * 44,
+        "AGENT_OPERATOR_KEYS": json.dumps(operators),
+        "GCP_PROJECT_ID": "prod-project",
+        "GCS_ARCHIVE_BUCKET": "private-agent-archive",
+    }
+    env.pop("DATABASE_URL", None)
+    proc = subprocess.run(
+        ["bash", str(root / "deploy/vm/deploy.sh"), "--iap", "test-instance", "--zone", "us-central1-a"],
+        env=env, capture_output=True, text=True, timeout=10,
+    )
+    assert proc.returncode != 0
+    assert "DATABASE_URL" in proc.stderr
 
 
 def test_online_backup_includes_wal_and_fences_cloud_run_and_worker_on_restore(tmp_path):

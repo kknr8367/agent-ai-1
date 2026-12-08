@@ -11,9 +11,21 @@ the agent and Mission Control as a systemd-managed Compose stack. It does not
 start CloudOps. For an existing VM, edit `/etc/cloudops/env` on the VM to change
 configuration; an already-running CloudOps stack is left untouched.
 
+Before the first deployment, securely export the production values listed in
+the [production runbook](PRODUCTION.md): `BRIDGE_TOKEN`,
+`AGENT_OPERATOR_KEYS`, `DATABASE_URL`, `GCP_PROJECT_ID`, and
+`GCS_ARCHIVE_BUCKET`. The deploy script rejects an incomplete production
+configuration before uploading the release bundle.
+
+The optional Terraform VM bootstrap does not accept secret values as Terraform
+variables. Create the complete production environment as a Secret Manager
+secret first and set `runtime_env_secret_name` in `terraform.tfvars`; the VM
+retrieves it using its workload identity during bootstrap.
+
 ```bash
 export BRIDGE_TOKEN=$(openssl rand -hex 32)
-# Export AGENT_OPERATOR_KEYS using the JSON entries from the production runbook.
+# Export AGENT_OPERATOR_KEYS, DATABASE_URL, GCP_PROJECT_ID, and
+# GCS_ARCHIVE_BUCKET using values from your secret manager.
 export GIT_REMOTE_URL=https://github.com/YOUR_ORG/demo-AI.git
 export GCP_PROJECT_ID=your-project
 ./deploy/vm/deploy.sh --iap cloudops-agent --zone us-central1-a

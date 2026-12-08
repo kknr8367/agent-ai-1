@@ -104,6 +104,8 @@ def test_shipped_policy_is_secure():
     assert eng.policy["auto_approve"]["enabled"] is False
     assert eng.policy["require_human_approval"]  # non-empty
     assert eng.policy["deploy"]["production_requires_approval"] is True
+    assert eng.policy["deploy"]["staging_allowed_without_approval"] is False
+    assert eng.staging_auto_deploy_allowed() is False
 
 
 # ------------------------------------------------------------------ code intelligence

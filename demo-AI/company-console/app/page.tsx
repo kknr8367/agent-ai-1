@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { companyFetch, getToken, listApprovals, storeToken, type AgentDashboard, type GoalReport, type OperatorIdentity, type Overview } from "@/lib/api";
+import { companyFetch, listApprovals, type AgentDashboard, type GoalReport, type OperatorIdentity, type Overview } from "@/lib/api";
+import OperatorAccess from "./operator-access";
 import { ActivityChart, AgentHealth, BlockerList, EvidenceList, InFlightWork, WorkerList } from "./dashboard-panels";
 
 const TRACKS = {
@@ -15,6 +16,7 @@ const TRACKS = {
   defensive_repair: "Defensive repair & verification",
   quality: "Automated website verification",
   continuous_delivery: "Autopilot delivery",
+  audit_and_complete: "Audit & complete (code + UI)",
   legacy: "Existing goal",
 };
 
@@ -27,7 +29,6 @@ export default function CommandPage() {
   const [dashboard, setDashboard] = useState<AgentDashboard | null>(null);
   const [identity, setIdentity] = useState<OperatorIdentity | null>(null);
   const [pendingApprovals, setPendingApprovals] = useState<number | null>(null);
-  const [token, setToken] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState("");
@@ -43,7 +44,7 @@ export default function CommandPage() {
   const canWrite = identity !== null && identity.role !== "viewer";
 
   const load = useCallback(async () => {
-    if (loading.current || !getToken()) return;
+    if (loading.current) return;
     const request = new AbortController();
     loading.current = request;
     try {
@@ -69,7 +70,6 @@ export default function CommandPage() {
   }, []);
 
   useEffect(() => {
-    setToken(getToken());
     const goalId = new URLSearchParams(location.search).get("goal");
     if (goalId && /^[1-9]\d{0,14}$/.test(goalId)) setSelected(Number(goalId));
     if (/^#report-\d+$/.test(location.hash) || location.hash === "#goal-report") setLinkedReport(location.hash.slice(1));
@@ -81,7 +81,7 @@ export default function CommandPage() {
   }, [load]);
 
   useEffect(() => {
-    if (selected === null || !getToken()) {
+    if (selected === null || !identity) {
       setReport(null);
       return;
     }
@@ -91,7 +91,7 @@ export default function CommandPage() {
       .then(setReport)
       .catch((e: Error) => { if (!controller.signal.aborted) setReportError(e.message); });
     return () => controller.abort();
-  }, [selected, refreshed]);
+  }, [selected, refreshed, identity]);
 
   useEffect(() => {
     if (report && linkedReport && !scrolled.current) {
@@ -100,11 +100,9 @@ export default function CommandPage() {
     }
   }, [report, linkedReport]);
 
-  function saveToken(event: FormEvent) {
-    event.preventDefault();
+  function connected() {
     loading.current?.abort();
     loading.current = null;
-    storeToken(token.trim());
     setData(null);
     setDashboard(null);
     setIdentity(null);
@@ -144,6 +142,7 @@ export default function CommandPage() {
       title: String(form.get("title")).trim(),
       description: form.get("description"),
       acceptance: String(form.get("acceptance") || "").split("\n").map((x) => x.trim()).filter(Boolean).slice(0, 30),
+      continuous: form.get("workflow") === "audit_and_complete" && form.get("continuous") === "on",
     });
   }
 
@@ -162,6 +161,7 @@ export default function CommandPage() {
           <p className="muted">Live agent health, delivery activity, and the next action for blocked work.</p>
         </div>
         <div className="hero-actions">
+          <Link className="dashboard-cta" href="/workbench">Open evidence workbench</Link>
           <button className="secondary" disabled={!data} onClick={() => void load()}>Refresh</button>
           <button className="secondary" disabled={!canWrite || !!busy} onClick={() => void act("/api/company/tick", "Company tick")}>Run company tick</button>
           <a className="dashboard-cta" href="#new-goal" hidden={!canWrite || !data?.products.length}>New goal</a>
@@ -178,19 +178,7 @@ export default function CommandPage() {
         <div className="panel"><h2>Daily spend</h2><strong data-status={dashboard?.spend && dashboard.spend.today_usd > dashboard.spend.cap_usd ? "blocked" : undefined}>{dashboard?.spend ? `$${dashboard.spend.today_usd.toFixed(2)} / $${dashboard.spend.cap_usd.toFixed(0)}` : "—"}</strong></div>
       </section>
 
-      <details className="panel" open={!data ? true : undefined}>
-        <summary>Operator access {identity && <span className="muted">· {identity.name} · {identity.role.replaceAll("_", " ")}</span>}</summary>
-        <form className="access-form" onSubmit={saveToken}>
-          <label>Agent API token
-            <input type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} />
-          </label>
-          <button className="secondary">Save token</button>
-          {data && <button className="secondary" type="button" onClick={() => {
-            storeToken("");
-            window.location.replace("/");
-          }}>Sign out</button>}
-        </form>
-      </details>
+      <OperatorAccess identity={identity} onConnect={connected} />
       {(busy || notice) && <p className="muted" role="status">{busy ? `${busy} in progress…` : notice}</p>}
       {err && <p className="err" role="alert">{err}</p>}
 
@@ -274,6 +262,7 @@ export default function CommandPage() {
           <label className="wide">Title<input name="title" required maxLength={256} placeholder="What outcome should the agent deliver?" /></label>
           <label>Context<textarea name="description" rows={3} maxLength={16000} /></label>
           <label>Acceptance criteria (one per line)<textarea name="acceptance" rows={3} /></label>
+          <label className="wide"><span><input type="checkbox" name="continuous" /> Audit &amp; complete only: start another round while gaps remain (up to 5 rounds, each verified and reviewed)</span></label>
           <div className="hero-actions"><button disabled={!canWrite || !!busy}>Queue goal</button>
             <button type="button" className="secondary" disabled={!canWrite || !!busy} onClick={() => void act("/api/power/burst", "POWER burst")}>Run POWER burst</button></div>
         </form>

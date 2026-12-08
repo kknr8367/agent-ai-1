@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
-from sqlalchemy import text
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from .. import __version__
 from ..config import get_settings
 from ..db import get_db
-from ..models import Approval, Task, TaskStatus
+from ..models import Approval, CompanyGoal, Task, TaskStatus
 from ..schemas import HealthOut
 from ..services.orchestrator import Orchestrator
 from ..services.diagnostics import scheduler_health
@@ -22,7 +22,7 @@ router = APIRouter(tags=["health"])
 @router.get("/ready")
 def ready(db: Session = Depends(get_db)):
     try:
-        db.execute(text("SELECT 1 FROM company_goals LIMIT 1"))
+        db.execute(select(CompanyGoal.id).limit(1))
     except SQLAlchemyError:
         return JSONResponse({"ready": False, "reason": "database"}, status_code=503)
     if not all(job["healthy"] for job in scheduler_health(get_settings()).values()):

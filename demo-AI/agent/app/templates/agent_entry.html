@@ -21,9 +21,10 @@
   <main>
     <p class="eyebrow">CLOUDOPS AI AGENT</p>
     <h1>Agent API</h1>
-    <p>Mission Control is the operator dashboard. Open it for live activity graphs, goal reports, blockers, candidate fixes, and Windows worker status.</p>
+    <p>Use the evidence workbench to answer a question from a URL or selected repositories. Manage credentials and choose which providers may process those sources.</p>
     <nav aria-label="Agent access">
-      <a class="main" href="{{ console_url }}">Open Mission Control</a>
+      <a class="main" href="{{ console_url.rstrip('/') }}/workbench">Open evidence workbench</a>
+      <a href="{{ console_url }}">Open Mission Control</a>
       <a href="/health">API health</a>
       <a href="/ready">Readiness</a>
     </nav>

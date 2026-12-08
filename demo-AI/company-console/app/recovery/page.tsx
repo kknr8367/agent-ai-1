@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { companyFetch, getToken, type AgentDashboard, type OperatorIdentity } from "@/lib/api";
+import { companyFetch, type AgentDashboard, type OperatorIdentity } from "@/lib/api";
 import { AgentHealth, BlockerList, EvidenceList, WorkerList } from "../dashboard-panels";
 
 const PAGE_SIZE = 10;
@@ -30,7 +30,6 @@ export default function RecoveryPage() {
   }, [offset]);
 
   useEffect(() => {
-    if (!getToken()) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {

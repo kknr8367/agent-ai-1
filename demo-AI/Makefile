@@ -109,5 +109,5 @@ power-burst:
 	curl -s -X POST -H "Authorization: Bearer $(API_TOKEN)" $(AGENT_URL)/api/power/burst | $(PY) -m json.tool
 
 vm-deploy:
-	@echo "export BRIDGE_TOKEN=… API_TOKEN=… GIT_REMOTE_URL=…"
+	@echo "Export BRIDGE_TOKEN, AGENT_OPERATOR_KEYS, DATABASE_URL, GCP_PROJECT_ID, GCS_ARCHIVE_BUCKET, and GIT_REMOTE_URL."
 	@echo "./scripts/start-production.sh   # or ./deploy/vm/deploy.sh --iap INSTANCE --zone ZONE"

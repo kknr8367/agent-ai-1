@@ -10,7 +10,7 @@ from ..models import BridgeSession, CompanyGoal, CompanyWorkItem, Product, Task,
 from .diagnostics import snapshot as diagnostics
 from .worker_status import as_utc, worker_state
 
-WRITING_ROLES = ("senior_dev", "continuous_dev", "defensive_fix")
+WRITING_ROLES = ("senior_dev", "continuous_dev", "defensive_fix", "test_author")
 
 
 def _next_step(reason: str, result: dict, role: str) -> tuple[str, str, str]:
@@ -123,6 +123,8 @@ def dashboard(db: Session, settings: Settings, *, blocker_offset: int = 0, now: 
             "id": worker.client_id, "name": worker.hostname or worker.client_id,
             "state": worker_state(worker, settings.bridge_heartbeat_ttl_seconds, now),
             "qa": bool((worker.meta or {}).get("qa_enabled")),
+            "security_checks": [str(name) for name in (worker.meta or {}).get("security_checks") or []][:8],
+            "mcp_servers": [str(name) for name in ((worker.meta or {}).get("mcp") or {}).get("servers") or []][:8],
             "heartbeat": as_utc(worker.last_heartbeat).isoformat(),
         } for worker in sessions],
     }

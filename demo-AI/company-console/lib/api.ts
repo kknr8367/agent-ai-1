@@ -1,31 +1,63 @@
-export function getToken(): string {
-  if (typeof window === "undefined") return "";
-  // Persisted in localStorage so one entry works across every tab and window
-  // and survives a browser restart (single-operator console).
-  return localStorage.getItem("agentToken") || "";
+let sessionReady: Promise<void> | undefined;
+let sessionChannel: BroadcastChannel | undefined;
+
+export function listenForSessionChanges(refresh: () => void) {
+  if (typeof BroadcastChannel === "undefined") return;
+  sessionChannel ??= new BroadcastChannel("operator-session");
+  sessionChannel.addEventListener("message", refresh);
+  return () => sessionChannel?.removeEventListener("message", refresh);
 }
 
-export function storeToken(token: string): void {
-  sessionStorage.removeItem("agentToken"); // Supersede per-tab tokens from old releases.
-  if (token) localStorage.setItem("agentToken", token);
-  else localStorage.removeItem("agentToken");
+async function changeSession(token: string) {
+  if (token && window.isSecureContext === false) {
+    throw new Error("Open the console over HTTPS or loopback (localhost) before entering an operator token.");
+  }
+  const res = await fetch("/api/operator/session", {
+    method: token ? "POST" : "DELETE", cache: "no-store", credentials: "same-origin", redirect: "error",
+    headers: { "x-operator-console": "1", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+  });
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.detail || "Unable to update operator session.");
+}
+
+function prepareSession() {
+  if (!sessionReady) {
+    // Upgrade existing console sessions once. Never write a credential into web storage.
+    let legacy = "";
+    try {
+      legacy = localStorage.getItem("agentToken") || sessionStorage.getItem("agentToken") || "";
+      localStorage.removeItem("agentToken");
+      sessionStorage.removeItem("agentToken");
+    } catch { /* Storage may be disabled; cookie sign-in still works. */ }
+    sessionReady = legacy ? changeSession(legacy).catch(() => {}) : Promise.resolve();
+  }
+  return sessionReady;
+}
+
+export function setOperatorSession(token: string) {
+  const changing = prepareSession().then(() => changeSession(token));
+  sessionReady = changing.catch(() => {});
+  return changing.then(() => {
+    sessionChannel?.postMessage("changed");
+  });
+}
+
+export class OperatorRequestError extends Error {
+  constructor(message: string, public readonly status: number) { super(message); }
 }
 
 export async function companyFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const token = getToken();
-  const headers: HeadersInit = {
-    "Content-Type": "application/json",
-    ...(init.headers || {}),
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-  };
+  await prepareSession();
+  const headers = new Headers(init.headers);
+  headers.set("Content-Type", "application/json");
+  headers.set("x-operator-console", "1");
   const res = await fetch(`/api/operator${path.replace(/^\/api(?=\/)/, "")}`, {
-    ...init, headers, cache: "no-store",
+    ...init, headers, cache: "no-store", credentials: "same-origin", redirect: "error",
   });
   if (!res.ok) {
     const body = await res.json().catch(() => null);
-    throw new Error(typeof body?.detail === "string" ? body.detail : `Request failed (${res.status})`);
+    throw new OperatorRequestError(typeof body?.detail === "string" ? body.detail : `Request failed (${res.status})`, res.status);
   }
-  return res.json() as Promise<T>;
+  return res.status === 204 ? undefined as T : res.json() as Promise<T>;
 }
 
 export type CodeIntelligence = {
@@ -93,7 +125,7 @@ export type OperatorIdentity = { name: string; role: "viewer" | "operator" | "re
 
 // Human approval gates. High-stakes kinds always require a human (enforced in the
 // backend) and, in the UI, require a release manager to decide.
-export const HIGH_STAKES_KINDS = ["secrets", "iam", "deploy_prod"] as const;
+export const HIGH_STAKES_KINDS = ["secrets", "iam", "deploy_prod", "dangerous_command", "spend_override"] as const;
 
 export type Approval = {
   id: number;
@@ -163,5 +195,6 @@ export type AgentDashboard = {
   activity: AgentEvidence[];
   candidates: AgentEvidence[];
   in_flight: { id: number; goal_id: number; title: string; role: string; state: string; worker: string | null; updated_at: string }[];
-  workers: { id: string; name: string; state: string; qa: boolean; heartbeat: string }[];
+  workers: { id: string; name: string; state: string; qa: boolean; heartbeat: string;
+    security_checks?: string[]; mcp_servers?: string[] }[];
 };

@@ -2,10 +2,10 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { companyFetch, getToken } from "@/lib/api";
+import { companyFetch } from "@/lib/api";
 
 type Policy = {
-  product_id: number; product_name: string; enabled: boolean; state: string;
+  product_id: number; product_name: string; enabled: boolean; state: string; mode: string;
   interval_hours: number; objective: string;
   last_goal_id: number | null; last_goal_status: string | null; next_eligible_at: string | null;
 };
@@ -19,6 +19,7 @@ type Bridge = {
 const captions: Record<string, string> = {
   paused: "Paused", needs_recovery: "Needs recovery", running: "Working", scheduled: "Scheduled", due: "Ready to start",
   waiting_for_delivery: "Waiting for existing delivery", waiting_for_worker: "Waiting for a QA-enabled worker",
+  waiting_for_approval: "Waiting for your approval",
   ready: "Ready", offline: "Offline", dry_run: "Dry run", claude_missing: "Claude Code unavailable",
 };
 const color = (state: string) => ["ready", "due", "scheduled"].includes(state) ? "done"
@@ -39,7 +40,6 @@ export default function AutopilotPage() {
   }, []);
 
   useEffect(() => {
-    if (!getToken()) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     async function loop() {
@@ -70,7 +70,8 @@ export default function AutopilotPage() {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     void act(`/api/company/autopilot/${product.product_id}`, "Autopilot settings saved", {
-      enabled: data.has("enabled"), interval_hours: Number(data.get("hours")), objective: data.get("objective"),
+      enabled: data.has("enabled"), mode: data.get("mode"),
+      interval_hours: Number(data.get("hours")), objective: data.get("objective"),
     });
   }
 
@@ -103,7 +104,11 @@ export default function AutopilotPage() {
       {policy.last_goal_id && <p><Link className="inline-link" href={`/?goal=${policy.last_goal_id}`}>Open run #{policy.last_goal_id} · {policy.last_goal_status}</Link></p>}
       {policy.state === "needs_recovery" && <p className="err">Review and retry the blocked run before another cycle starts.</p>}
       {policy.next_eligible_at && <p className="muted">Earliest next cycle: {new Date(policy.next_eligible_at).toLocaleString()}</p>}
-      <form className="goal-form" key={`${policy.enabled}:${policy.interval_hours}:${policy.objective}`} onSubmit={(event) => save(event, policy)}>
+      <form className="goal-form" key={`${policy.enabled}:${policy.mode}:${policy.interval_hours}:${policy.objective}`} onSubmit={(event) => save(event, policy)}>
+        <label>Cycle type<select name="mode" defaultValue={policy.mode}>
+          <option value="maintenance">Maintenance (one small improvement per cycle)</option>
+          <option value="security_audit">Security &amp; completeness audit (find and fix gaps, up to 5 rounds per cycle)</option>
+        </select></label>
         <label className="wide">Maintenance objective<textarea name="objective" rows={3} maxLength={2000}
           defaultValue={policy.objective} placeholder="Example: Improve onboarding validation and empty states without changing provider permissions." /></label>
         <label>Minimum hours between cycles<input name="hours" type="number" min={1} max={168} defaultValue={policy.interval_hours} required /></label>

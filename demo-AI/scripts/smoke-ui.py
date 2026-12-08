@@ -98,7 +98,9 @@ def main(browser=False):
 
         agent = service(ROOT / "agent", "agent.db", {
             "OPS_STAGING_HEALTH_URL": "",
-            "AGENT_PRODUCTION_MODE": "true", "ENABLE_SCHEDULER": "true", "BRIDGE_TOKEN": "b" * 44,
+            # Named RBAC works in dev mode. Never weaken the real production
+            # PostgreSQL/GCP checks just to start this cloud-free SQLite fixture.
+            "AGENT_PRODUCTION_MODE": "false", "ENABLE_SCHEDULER": "false", "BRIDGE_TOKEN": "b" * 44,
             "POWER_MODE": "false",
             "LEGACY_MISSION_ENABLED": "false", "LIVING_SYSTEM_ENABLED": "false", "WATCHDOG_PRODUCT_SERVICES": "false",
             "AGENT_OPERATOR_KEYS": json.dumps([
@@ -139,7 +141,7 @@ def main(browser=False):
         ops = "/api/operator/operations"
         assert json.loads(request(console, f"{ops}/identity", token=TOKEN))["name"] == "smoke-operator"
         health_report = json.loads(request(console, f"{ops}/diagnostics", token=TOKEN))
-        assert health_report["production_mode"] and "worker_offline" in health_report["alerts"]
+        assert not health_report["production_mode"] and "worker_offline" in health_report["alerts"]
         assert json.loads(request(agent, "/ready"))["ready"] is True
         manual = json.loads(request(console, f"{ops}/manual", token=TOKEN, body={
             "product_id": product["id"], "check": "navigation", "revision": "a" * 40,

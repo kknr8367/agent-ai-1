@@ -113,6 +113,12 @@ class PolicyEngine:
             return True
         return approved
 
+    def staging_auto_deploy_allowed(self) -> bool:
+        """Two independent opt-ins are required: this policy file flag, and the
+        VM's AUTO_DEPLOY_STAGING setting. Neither alone enables unattended staging
+        deploys."""
+        return bool(self.policy.get("deploy", {}).get("staging_allowed_without_approval", False))
+
 
 @lru_cache
 def get_policy_engine() -> PolicyEngine:

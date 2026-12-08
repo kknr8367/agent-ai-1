@@ -20,7 +20,7 @@ def _api_key() -> str:
     try:
         stored = get_secret(settings.openrouter_secret_name)
     except Exception:  # noqa: BLE001 - status must not leak provider/secret errors
-        logger.exception("OpenRouter secret lookup failed")
+        logger.warning("OpenRouter secret lookup failed")
         stored = None
     return stored or settings.openrouter_api_key
 
@@ -50,9 +50,9 @@ class OpenRouterExecutor(Executor):
         meta: dict[str, Any] | None = None,
     ) -> ExecutionResult:
         del cwd, task_id
-        key = _api_key()
         if not self.settings.openrouter_enabled:
             return ExecutionResult(success=False, error="OpenRouter is disabled", executor_name=self.name)
+        key = _api_key()
         if not key:
             return ExecutionResult(
                 success=False,
@@ -75,7 +75,6 @@ class OpenRouterExecutor(Executor):
                 },
                 {"role": "user", "content": prompt},
             ],
-            "temperature": 0.2,
             "max_tokens": int(meta.get("max_tokens") or self.settings.openrouter_max_tokens),
         }
         if len(models) == 1:
@@ -93,10 +92,16 @@ class OpenRouterExecutor(Executor):
             response = await client.post(OPENROUTER_URL, headers=headers, json=body)
             response.raise_for_status()
             payload = response.json()
-            choices = payload.get("choices") or []
-            output = ((choices[0].get("message") or {}).get("content") if choices else "") or ""
+            if not isinstance(payload, dict) or "error" in payload:
+                raise ValueError("Invalid OpenRouter response")
+            output = payload["choices"][0]["message"]["content"]
+            if isinstance(output, list):
+                output = "".join(block["text"] for block in output if block["type"] == "text")
             if not isinstance(output, str) or not output.strip():
                 raise ValueError("OpenRouter returned no text output")
+            model = payload.get("model") or models[0]
+            if not isinstance(model, str) or key in model or key in output:
+                raise ValueError("Unsafe OpenRouter response")
             usage = payload.get("usage") or {}
             cost = float(usage.get("cost") or 0.0)
             return ExecutionResult(
@@ -106,7 +111,7 @@ class OpenRouterExecutor(Executor):
                 executor_name=self.name,
                 artifacts={
                     "provider": "openrouter",
-                    "model": payload.get("model") or models[0],
+                    "model": model,
                     "prompt_tokens": int(usage.get("prompt_tokens") or 0),
                     "completion_tokens": int(usage.get("completion_tokens") or 0),
                 },
@@ -118,10 +123,10 @@ class OpenRouterExecutor(Executor):
                 exit_code=1,
                 executor_name=self.name,
             )
-        except (httpx.HTTPError, ValueError, TypeError) as exc:
+        except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError, AttributeError, OverflowError, RecursionError):
             return ExecutionResult(
                 success=False,
-                error=f"OpenRouter request failed: {type(exc).__name__}",
+                error="OpenRouter request failed or returned an invalid response",
                 exit_code=1,
                 executor_name=self.name,
             )

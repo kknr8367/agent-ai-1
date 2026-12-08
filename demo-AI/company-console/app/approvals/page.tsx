@@ -5,7 +5,6 @@ import { useCallback, useEffect, useState } from "react";
 import {
   companyFetch,
   decideApproval,
-  getToken,
   HIGH_STAKES_KINDS,
   listApprovals,
   SECRET_ENTRY_KINDS,
@@ -59,7 +58,6 @@ export default function ApprovalsPage() {
   }, []);
 
   useEffect(() => {
-    if (!getToken()) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
@@ -116,10 +114,11 @@ export default function ApprovalsPage() {
         <p className="eyebrow">HUMAN-IN-THE-LOOP</p>
         <h1>Approvals</h1>
         <p className="muted">
-          The agent pauses here for decisions that change production. Secrets, IAM and production
-          deploys always require a human — even in unattended mode — and a release manager to approve.
-          With low-risk autopilot enabled, routine gates clear automatically and only high-stakes
-          decisions reach this queue.
+          The agent pauses here whenever it needs a human decision: a credential, an access change,
+          a production release, a destructive step, or spend beyond today&apos;s cap. Approving resumes
+          that step with your decision; rejecting blocks the goal so you can retry it from Blockers &amp; fixes.
+          Secrets, IAM, production, dangerous commands and spend overrides always require a release
+          manager, even in unattended mode. With low-risk autopilot enabled, routine gates clear automatically.
         </p>
       </div>
       <div className="hero-actions"><Link className="dashboard-cta" href="/">Mission Control</Link></div>

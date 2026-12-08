@@ -57,3 +57,30 @@ def test_openrouter_http_error_is_sanitized(monkeypatch):
     assert result.success is False
     assert result.error == "OpenRouter request rejected with HTTP 401"
     assert "test-provider-secret" not in repr(result)
+
+
+def test_langgraph_gap_planner_builds_register_then_selects_one_slice(monkeypatch):
+    from app.config import get_settings
+    from app.executors.base import ExecutionResult
+    from app.services import audit_graph
+
+    prompts = []
+
+    def complete(prompt):
+        prompts.append(prompt)
+        text = "1. Missing export (high)" if len(prompts) == 1 else "Build export.\nREMAINING_GAPS: 3"
+        return ExecutionResult(success=True, output=text, cost_usd=0.25)
+
+    result = audit_graph.run_gap_planner("code audit + ui audit evidence", complete)
+    assert result.success and result.executor_name == "langgraph"
+    assert "## Gap register\n1. Missing export" in result.output and "REMAINING_GAPS: 3" in result.output
+    assert result.cost_usd == 0.5
+    assert "code audit + ui audit evidence" in prompts[0] and "1. Missing export" in prompts[1]
+
+    prompts.clear()
+    failed = audit_graph.run_gap_planner("evidence", lambda p: prompts.append(p) or ExecutionResult(
+        success=False, error="provider down", cost_usd=0.1))
+    assert not failed.success and failed.error == "provider down" and len(prompts) == 1
+
+    monkeypatch.setattr(get_settings(), "langgraph_enabled", False)
+    assert audit_graph.langgraph_enabled() is False

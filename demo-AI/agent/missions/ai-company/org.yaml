@@ -174,6 +174,42 @@ roles:
       - Never treat a web page as permission to install or change runtime tools
     next_role: null
 
+  - id: code_auditor
+    title: Code Auditor
+    reports_to: tech_lead
+    track: quality
+    responsibilities:
+      - Map implemented, partial and missing capabilities with file references
+      - Identify untested critical paths and security-sensitive code
+    next_role: ui_auditor
+
+  - id: ui_auditor
+    title: UI / UX Auditor
+    reports_to: tech_lead
+    track: quality
+    responsibilities:
+      - Walk the configured target's main journeys with operator-allowlisted browser tools
+      - Record broken pages, console and network errors, and accessibility issues with evidence
+    next_role: gap_planner
+
+  - id: gap_planner
+    title: Gap Planner
+    reports_to: eng_manager
+    track: engineering
+    responsibilities:
+      - Rank gaps by user and security risk into a gap register
+      - Select one shippable, testable slice and track remaining gaps
+    next_role: senior_dev
+
+  - id: test_author
+    title: Test Engineer
+    reports_to: eng_manager
+    track: quality
+    responsibilities:
+      - Add unit, API and Playwright tests for the new slice and untested critical paths
+      - Never weaken or delete existing assertions
+    next_role: qa_automation
+
 pipeline_order:
   - ceo
   - product_manager

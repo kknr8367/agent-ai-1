@@ -20,13 +20,13 @@ class Settings(BaseSettings):
     app_name: str = "CloudOps Autodev Agent"
     host: str = "0.0.0.0"
     port: int = 8080
-    database_url: str = "sqlite:///./data/agent.db"
+    database_url: str = Field(default="sqlite:///./data/agent.db", repr=False)
     database_pool_mode: Literal["direct", "session", "transaction"] = "direct"
     redis_url: str | None = None
 
     # Auth for bridge + API
-    bridge_token: str = "dev-bridge-token-change-me"
-    api_token: str = "dev-api-token-change-me"
+    bridge_token: str = Field(default="dev-bridge-token-change-me", repr=False)
+    api_token: str = Field(default="dev-api-token-change-me", repr=False)
     agent_production_mode: bool = False
     agent_operator_keys: str = Field(default="", repr=False)
     agent_console_url: str = "http://127.0.0.1:3100/"
@@ -43,7 +43,7 @@ class Settings(BaseSettings):
     disable_anthropic_api: bool = True
 
     # Ignored leftovers from older env files (API path removed)
-    anthropic_api_key: str | None = None
+    anthropic_api_key: str | None = Field(default=None, repr=False)
     anthropic_model: str = "unused-claude-code-only"
 
     # Optional OpenRouter reasoning layer. It handles planning/report roles;
@@ -55,6 +55,9 @@ class Settings(BaseSettings):
     openrouter_fallback_models: str = ""
     openrouter_timeout_seconds: int = Field(default=90, ge=10, le=300)
     openrouter_max_tokens: int = Field(default=3000, ge=64, le=16000)
+    # Optional LangGraph planner for the audit workflow's gap_planner role. Runs
+    # server-side through OpenRouter; code edits stay on the sandboxed bridge.
+    langgraph_enabled: bool = False
 
     @field_validator("executor_mode", mode="before")
     @classmethod
@@ -129,13 +132,37 @@ class Settings(BaseSettings):
 
     # Quality & Operations (single VM). The API never accepts arbitrary test URLs.
     ops_staging_health_url: str = ""
-    ops_release_runner_token: str = ""
+    ops_release_runner_token: str = Field(default="", repr=False)
     ops_allow_prod_releases: bool = False
     ops_disk_watermark: float = Field(default=0.85, ge=0.5, le=0.99)
+    # Comma-separated security gates (secret_scan, sast, dependency_audit,
+    # dast_baseline) that automated QA must report as passing on the pinned revision.
+    quality_required_checks: str = ""
+
+    @field_validator("quality_required_checks")
+    @classmethod
+    def _known_checks(cls, v: str) -> str:
+        names = {name.strip() for name in v.split(",") if name.strip()}
+        unknown = names - {"secret_scan", "sast", "dependency_audit", "dast_baseline"}
+        if unknown:
+            raise ValueError(f"Unknown QUALITY_REQUIRED_CHECKS: {', '.join(sorted(unknown))}")
+        return ",".join(sorted(names))
+
+    @property
+    def required_checks(self) -> frozenset[str]:
+        return frozenset(name for name in self.quality_required_checks.split(",") if name)
 
     # Secret values may use the local demo store only outside production.
     # Production uses workload identity + GCP Secret Manager.
     secret_backend: Literal["local", "gcp"] = "local"
+    # Separate from login/provider credentials; provision via the host's secret manager.
+    # Missing key disables workbench credential creation/use, not the existing control plane.
+    workbench_vault_key: str = Field(default="", repr=False)
+    workbench_provider_routes: str = Field(default="", repr=False)
+    # Optional administrator-bound PostgreSQL identity for fixed SELECT 1 checks.
+    # Host/port/user/database come only from this password-free configuration.
+    workbench_postgres_target: str = Field(default="", repr=False)
+    workbench_postgres_ca_file: str = ""
 
     # Production data plane. Supabase Postgres remains the operational source
     # of truth; BigQuery receives an asynchronous audit copy and GCS receives

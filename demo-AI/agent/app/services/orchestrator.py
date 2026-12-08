@@ -77,7 +77,7 @@ class Orchestrator:
         online = self.bridge_online()
         if not self.settings.disable_anthropic_api:
             logger.warning(
-                "disable_anthropic_api=false is ignored in this build — Claude Code bridge only"
+                "Direct Anthropic access is enabled for workbench text only; coding still uses the bridge"
             )
         return "claude_code_local", ClaudeCodeLocalExecutor(self.db, online)
 
@@ -530,7 +530,7 @@ class Orchestrator:
             ref = store_secret(secret_name, secret_value)
             approval.details = (approval.details or "") + (
                 f"\nSecret '{ref['name']}' provided by {decided_by} "
-                f"(sha256:{ref['fingerprint']}, {ref['length']} chars)"
+                f"(ref:{ref['fingerprint']})"
             )
         approval.status = "approved" if approved else "rejected"
         approval.decided_by = decided_by

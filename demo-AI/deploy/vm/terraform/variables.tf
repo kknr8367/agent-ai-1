@@ -44,27 +44,14 @@ variable "git_branch" {
   default = "main"
 }
 
-variable "bridge_token" {
-  type      = string
-  sensitive = true
-}
-
-variable "api_token" {
-  type      = string
-  sensitive = true
-}
-
-variable "anthropic_api_key" {
+variable "runtime_env_secret_name" {
   type        = string
-  sensitive   = true
-  default     = ""
-  description = "UNUSED — brain is laptop Claude Code only. Kept for template compatibility."
-}
+  description = "Existing Secret Manager secret containing the complete production /etc/cloudops/env file"
 
-variable "executor_mode" {
-  type        = string
-  default     = "claude_code_local"
-  description = "Must remain claude_code_local (Anthropic API disabled)."
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_-]+$", var.runtime_env_secret_name))
+    error_message = "runtime_env_secret_name must be a Secret Manager secret ID."
+  }
 }
 
 variable "domain" {
@@ -85,8 +72,8 @@ variable "enable_public_https" {
 
 variable "allowed_cidr_blocks" {
   type        = list(string)
-  description = "CIDRs allowed to hit HTTPS when public HTTPS is enabled"
-  default     = ["0.0.0.0/0"]
+  description = "Restricted CIDRs allowed to hit HTTPS when public HTTPS is enabled"
+  default     = []
 }
 
 variable "private_api_cidrs" {

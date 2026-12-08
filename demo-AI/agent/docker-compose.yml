@@ -5,17 +5,39 @@ x-bounded-logs: &bounded-logs
     max-file: "3"
 
 services:
+  # One-shot ownership repair for the data volume (also fixes volumes created by
+  # older root-run releases). Run explicitly before `up`; never started by `up`.
+  agent-data-init:
+    image: cloudops-agent:local
+    build: .
+    profiles: ["init"]
+    user: "0:0"
+    entrypoint: ["sh", "-c"]
+    command: ["mkdir -p /app/data/logs /app/data/checkpoints /app/data/tmp && chown -R 10001:10001 /app/data"]
+    volumes:
+      - agent_data:/app/data
+    network_mode: none
+    restart: "no"
+
   agent:
+    image: cloudops-agent:local
     build: .
     logging: *bounded-logs
+    user: "10001:10001"
+    init: true
+    read_only: true
     ports:
       - "127.0.0.1:8080:8080"
     environment:
       DATABASE_URL: ${DATABASE_URL:-sqlite:////app/data/agent.db}
+      DATABASE_POOL_MODE: ${DATABASE_POOL_MODE:-direct}
       BRIDGE_TOKEN: ${BRIDGE_TOKEN:-dev-bridge-token-change-me}
       API_TOKEN: ${API_TOKEN:-dev-api-token-change-me}
       AGENT_PRODUCTION_MODE: ${AGENT_PRODUCTION_MODE:-false}
       AGENT_OPERATOR_KEYS: ${AGENT_OPERATOR_KEYS:-}
+      WORKBENCH_VAULT_KEY: ${WORKBENCH_VAULT_KEY:-}
+      WORKBENCH_POSTGRES_TARGET: ${WORKBENCH_POSTGRES_TARGET:-}
+      WORKBENCH_POSTGRES_CA_FILE: ${WORKBENCH_POSTGRES_CA_FILE:-}
       AGENT_CONSOLE_URL: ${AGENT_CONSOLE_URL:-http://127.0.0.1:3100/}
       EXECUTOR_MODE: claude_code_local
       DISABLE_ANTHROPIC_API: "true"
@@ -27,8 +49,11 @@ services:
       OPENROUTER_FALLBACK_MODELS: ${OPENROUTER_FALLBACK_MODELS:-}
       OPENROUTER_TIMEOUT_SECONDS: ${OPENROUTER_TIMEOUT_SECONDS:-90}
       OPENROUTER_MAX_TOKENS: ${OPENROUTER_MAX_TOKENS:-3000}
-      UNATTENDED_MODE: "true"
-      AUTO_APPROVE: "true"
+      LANGGRAPH_ENABLED: ${LANGGRAPH_ENABLED:-false}
+      QUALITY_REQUIRED_CHECKS: ${QUALITY_REQUIRED_CHECKS:-}
+      UNATTENDED_MODE: ${UNATTENDED_MODE:-false}
+      AUTO_APPROVE: ${AUTO_APPROVE:-false}
+      AUTO_APPROVE_LOW_RISK: ${AUTO_APPROVE_LOW_RISK:-false}
       AUTO_DEPLOY_STAGING: ${AUTO_DEPLOY_STAGING:-false}
       AUTO_DEPLOY_PRODUCTION: ${AUTO_DEPLOY_PRODUCTION:-false}
       LIVING_SYSTEM_ENABLED: "false"
@@ -51,6 +76,14 @@ services:
       GCP_PROJECT_ID: ${GCP_PROJECT_ID:-}
       GCP_REGION: ${GCP_REGION:-us-central1}
       SECRET_BACKEND: ${SECRET_BACKEND:-local}
+      BIGQUERY_ENABLED: ${BIGQUERY_ENABLED:-false}
+      BIGQUERY_PROJECT_ID: ${BIGQUERY_PROJECT_ID:-}
+      BIGQUERY_DATASET: ${BIGQUERY_DATASET:-horizonvigil_agent}
+      BIGQUERY_AUDIT_TABLE: ${BIGQUERY_AUDIT_TABLE:-operator_audit}
+      BIGQUERY_LOCATION: ${BIGQUERY_LOCATION:-US}
+      GCS_ARCHIVE_BUCKET: ${GCS_ARCHIVE_BUCKET:-}
+      GCS_ARCHIVE_PREFIX: ${GCS_ARCHIVE_PREFIX:-agent-control-plane}
+      GCS_ARCHIVE_HOURS: ${GCS_ARCHIVE_HOURS:-24}
       WORKSPACE_PATH: /workspace/repo/product
       MISSION_PACK: cloudops-platform
       ENABLE_SCHEDULER: ${ENABLE_SCHEDULER:-true}
@@ -68,11 +101,16 @@ services:
       OPS_ALLOW_PROD_RELEASES: ${OPS_ALLOW_PROD_RELEASES:-false}
       OPS_DISK_WATERMARK: ${OPS_DISK_WATERMARK:-0.85}
       UPGRADE_RESEARCH_DAYS: ${UPGRADE_RESEARCH_DAYS:-7}
+      TMPDIR: /app/data/tmp
     volumes:
       - agent_data:/app/data
       - ${AGENT_WORKSPACE_HOST:-../target-workspace}:/workspace/repo/product:ro
+    cap_drop:
+      - ALL
     security_opt:
       - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8080/ready"]
       interval: 15s
@@ -87,7 +125,11 @@ services:
     environment:
       AGENT_URL: http://agent:8080
     ports:
-      - "127.0.0.1:3100:3100"
+      - "0.0.0.0:3100:3100"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       agent:
         condition: service_healthy

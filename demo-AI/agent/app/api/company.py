@@ -19,6 +19,7 @@ from ..services.company_workflows import WORKFLOWS
 from ..services.oss_importer import import_github_repo
 from ..services.orchestrator import Orchestrator
 from ..services.product_autopilot import snapshot as autopilot_snapshot
+from ..services.repository_names import display_remote
 from ..services.worker_status import worker_ready
 
 router = APIRouter(prefix="/api/company", tags=["company"], dependencies=[Depends(require_api_token)])
@@ -40,9 +41,11 @@ class GoalIn(BaseModel):
     acceptance: list[str] = Field(default_factory=list, max_length=30)
     workflow: Literal[
         "delivery", "onboarding", "go_to_market", "platform_research", "executive",
-        "defensive_security", "defensive_repair", "quality",
+        "defensive_security", "defensive_repair", "quality", "audit_and_complete",
     ] = "delivery"
     revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{40}$")
+    # audit_and_complete only: keep starting new rounds while gaps remain (bounded).
+    continuous: bool = False
 
 
 class OssImportIn(BaseModel):
@@ -53,6 +56,7 @@ class OssImportIn(BaseModel):
 
 class AutopilotIn(BaseModel):
     enabled: bool
+    mode: Literal["maintenance", "security_audit"] = "maintenance"
     interval_hours: int = Field(default=24, ge=1, le=168)
     objective: str = Field(default="", max_length=2000)
 
@@ -81,7 +85,9 @@ def configure_autopilot(product_id: int, body: AutopilotIn, db: Session = Depend
     if body.enabled and not settings.git_branch.startswith("autodev/"):
         raise HTTPException(422, "Configure an autodev/ candidate branch on the agent before enabling Autopilot.")
     row = db.get(ProductAutopilot, product_id) or ProductAutopilot(product_id=product_id)
-    row.enabled, row.interval_hours, row.objective = body.enabled, body.interval_hours, objective
+    row.enabled, row.mode, row.interval_hours, row.objective = (
+        body.enabled, body.mode, body.interval_hours, objective,
+    )
     db.add(row)
     db.commit()
     return autopilot_snapshot(db, product, worker_ready(db, settings.bridge_heartbeat_ttl_seconds, qa=True))
@@ -147,7 +153,7 @@ def list_products(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
             "slug": p.slug,
             "root_path": p.root_path,
             "status": p.status,
-            "git_url": p.git_url,
+            "git_url": display_remote(p.git_url),
             "description": (p.description or "")[:500],
         }
         for p in rows
@@ -168,7 +174,8 @@ def create_goal(body: GoalIn, db: Session = Depends(get_db)) -> dict[str, Any]:
         status="active",
         current_role=WORKFLOWS[body.workflow][0],
         acceptance=body.acceptance,
-        meta={"workflow": body.workflow, **({"revision": body.revision} if body.workflow == "quality" else {})},
+        meta={"workflow": body.workflow, **({"revision": body.revision} if body.workflow == "quality" else {}),
+              **({"continuous": True, "round": 1} if body.workflow == "audit_and_complete" and body.continuous else {})},
     )
     db.add(goal)
     db.commit()

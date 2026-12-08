@@ -10,9 +10,21 @@ WORKFLOWS = {
     "defensive_repair": ("defensive_reviewer", "defensive_fix", "qa_automation", "qc"),
     "quality": ("qa_automation", "qc"),
     "continuous_delivery": ("tech_lead", "continuous_dev", "qa_automation", "qc", "devops"),
+    # Inspect code and the running UI, plan the highest-risk gap, build it, add tests,
+    # verify the exact revision (including security gates) and review.
+    "audit_and_complete": ("code_auditor", "ui_auditor", "gap_planner", "senior_dev", "test_author",
+                           "qa_automation", "qc"),
 }
-MODES = {"senior_dev": "write", "continuous_dev": "write", "defensive_fix": "write", "qa": "verify", "qa_automation": "checks"}
+MODES = {"senior_dev": "write", "continuous_dev": "write", "defensive_fix": "write", "test_author": "write",
+         "qa": "verify", "qa_automation": "checks"}
 QUALITY_CHECKS = {"backend", "console_deps", "console_build", "product_deps", "product_build", "ui_smoke"}
+# Optional open-source gates a worker may run in addition to the base suite.
+SECURITY_CHECKS = frozenset({"secret_scan", "sast", "dependency_audit", "dast_baseline"})
+# Auditors need the repository or a browser, so they never fall back to text-only reasoning.
+BRIDGE_ONLY_ROLES = frozenset({"code_auditor", "ui_auditor"})
+WRITER_ROLES = ("senior_dev", "continuous_dev", "defensive_fix", "test_author")
+AUDIT_WORKFLOW = "audit_and_complete"
+AUDIT_MAX_ROUNDS = 5
 MAX_FAILURES = 3
 
 
@@ -33,7 +45,32 @@ ROLE_BRIEFS = {
         "greenfield from an existing build, list implemented vs missing with file references, "
         "and choose one independently verifiable implementation slice."
     ),
-    "senior_dev": "Implement the agreed slice. Run relevant checks. Report changes, tests, and remaining gaps.",
+    "senior_dev": (
+        "Implement the agreed slice. Add or update automated tests that prove the new behavior. "
+        "Report changes, tests, and remaining gaps."
+    ),
+    "code_auditor": (
+        "Audit the checked-out product end to end: architecture, APIs, data model, configuration, error handling, "
+        "security-sensitive code, tests and documentation. List what is implemented, partially implemented and "
+        "missing, each with file references and evidence. Flag untested critical paths. Do not edit files."
+    ),
+    "ui_auditor": (
+        "Audit the user interface. If browser tools are available, open only the configured target, walk the main "
+        "journeys, and record broken pages, console errors, failed requests, empty or misleading states, and "
+        "accessibility problems, citing the page and what you observed. Do not submit forms that create, change or "
+        "delete data. If no browser tools are available, start with `UI_AUDIT: code-only` and review the UI source "
+        "instead. Do not edit files."
+    ),
+    "gap_planner": (
+        "From the code and UI audits, produce a gap register ranked by user and security risk, then select the single "
+        "highest-value slice that can be implemented and tested in one step, with file-level plan and acceptance "
+        "checks. End with exactly one line `REMAINING_GAPS: <n>` counting gaps that remain after this slice."
+    ),
+    "test_author": (
+        "Write or extend automated tests (unit, API and Playwright UI tests where the product has them) that "
+        "cover the slice just implemented and the critical paths the audits flagged as untested. Follow the "
+        "product's existing test conventions. Do not weaken or delete existing assertions."
+    ),
     "continuous_dev": (
         "Implement one product-scoped improvement from the architecture brief. Use the previous measured "
         "QA evidence if repairing a candidate. Do not edit the worker, CI credentials, release tooling or "
