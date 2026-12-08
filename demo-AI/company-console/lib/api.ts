@@ -1,12 +1,14 @@
 export function getToken(): string {
   if (typeof window === "undefined") return "";
-  return sessionStorage.getItem("agentToken") || "";
+  // Persisted in localStorage so one entry works across every tab and window
+  // and survives a browser restart (single-operator console).
+  return localStorage.getItem("agentToken") || "";
 }
 
 export function storeToken(token: string): void {
-  localStorage.removeItem("agentToken"); // Remove credentials saved by old releases.
-  if (token) sessionStorage.setItem("agentToken", token);
-  else sessionStorage.removeItem("agentToken");
+  sessionStorage.removeItem("agentToken"); // Supersede per-tab tokens from old releases.
+  if (token) localStorage.setItem("agentToken", token);
+  else localStorage.removeItem("agentToken");
 }
 
 export async function companyFetch<T>(path: string, init: RequestInit = {}): Promise<T> {

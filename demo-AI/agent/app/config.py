@@ -64,6 +64,16 @@ class Settings(BaseSettings):
             return "claude_code_local"
         return "claude_code_local"
 
+    # Which "brain" runs coding packets by default. byo_provider's loop runs ON
+    # THE BRIDGE (not the VM), so it does not reintroduce Anthropic HTTP here.
+    # A product may override per-mission via Product.meta["brain"].
+    default_brain: Literal["claude_code_subscription", "byo_provider"] = "claude_code_subscription"
+
+    @field_validator("default_brain", mode="before")
+    @classmethod
+    def _valid_brain(cls, v: Any) -> str:
+        return v if v in ("claude_code_subscription", "byo_provider") else "claude_code_subscription"
+
     # Bridge / laptop availability
     bridge_heartbeat_ttl_seconds: int = 90
     pause_when_bridge_offline: bool = True
