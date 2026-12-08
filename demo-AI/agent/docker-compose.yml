@@ -20,7 +20,6 @@ services:
       EXECUTOR_MODE: claude_code_local
       DISABLE_ANTHROPIC_API: "true"
       DEFAULT_BRAIN: ${DEFAULT_BRAIN:-claude_code_subscription}
-      GIT_AUTO_PUSH: ${GIT_AUTO_PUSH:-true}
       UNATTENDED_MODE: "true"
       AUTO_APPROVE: "true"
       AUTO_DEPLOY_STAGING: ${AUTO_DEPLOY_STAGING:-false}
@@ -54,7 +53,7 @@ services:
       GIT_REMOTE_URL: ${GIT_REMOTE_URL:-}
       GIT_BRANCH: ${GIT_BRANCH:-autodev/cloudops}
       GIT_AUTO_COMMIT: "true"
-      GIT_AUTO_PUSH: "true"
+      GIT_AUTO_PUSH: ${GIT_AUTO_PUSH:-true}
       CLOUDRUN_DEPLOY_SCRIPT: /workspace/repo/deploy/cloudrun/deploy.sh
       CLOUD_RUN_RELEASE_CONFIG: ${CLOUD_RUN_RELEASE_CONFIG:-}
       OPS_STAGING_HEALTH_URL: ${OPS_STAGING_HEALTH_URL:-}
