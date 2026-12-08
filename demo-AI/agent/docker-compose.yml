@@ -19,6 +19,8 @@ services:
       AGENT_CONSOLE_URL: ${AGENT_CONSOLE_URL:-http://127.0.0.1:3100/}
       EXECUTOR_MODE: claude_code_local
       DISABLE_ANTHROPIC_API: "true"
+      DEFAULT_BRAIN: ${DEFAULT_BRAIN:-claude_code_subscription}
+      GIT_AUTO_PUSH: ${GIT_AUTO_PUSH:-true}
       UNATTENDED_MODE: "true"
       AUTO_APPROVE: "true"
       AUTO_DEPLOY_STAGING: ${AUTO_DEPLOY_STAGING:-false}

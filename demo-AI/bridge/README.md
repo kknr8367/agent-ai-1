@@ -46,3 +46,19 @@ export LLM_MAX_FILES=40     # max files a packet may touch
 unaffected). Guardrails: file tools only — no shell; tool paths are confined to
 the packet worktree by the executor, not trusted from the model. **Pilot behind
 an IP-scoped firewall, not a public endpoint**, until output-quality evals exist.
+
+### Letting the control plane pick the brain per mission (B2)
+
+The control plane stamps a `brain` on every work packet. It is chosen by the VM
+setting `DEFAULT_BRAIN` (`claude_code_subscription` | `byo_provider`), overridable
+per product via `Product.meta["brain"]`. By default the **bridge ignores** the
+packet's brain and obeys its own `BRIDGE_BRAIN` (the operator is the trust
+boundary). To let missions drive the choice, set on the bridge:
+
+```bash
+export BRIDGE_ALLOW_PACKET_BRAIN=1   # honor the packet's brain field
+```
+
+With it set, a packet stamped `byo_provider` runs the byo loop and one stamped
+`claude_code_subscription` runs Claude Code — both still need their respective
+backends configured on the bridge (LLM_* for byo, the `claude` CLI for Claude).

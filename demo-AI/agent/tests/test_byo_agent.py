@@ -110,6 +110,33 @@ def test_missing_env_is_a_clean_config_error(tmp_path, monkeypatch):
     assert out["artifacts"].get("config_error") is True
 
 
+def _client(monkeypatch, **env):
+    from bridge.bridge_client import BridgeClient
+    for k in ("BRIDGE_BRAIN", "BRIDGE_ALLOW_PACKET_BRAIN"):
+        monkeypatch.delenv(k, raising=False)
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    return BridgeClient("http://x", "t", "t", None, "claude", 1, 10, True, False, 5)
+
+
+def test_brain_defaults_to_claude(monkeypatch):
+    c = _client(monkeypatch)
+    assert c._brain_for(None) == "claude_code_subscription"
+    assert c._brain_for("byo_provider") == "claude_code_subscription"  # packet ignored by default
+
+
+def test_operator_env_default_byo(monkeypatch):
+    c = _client(monkeypatch, BRIDGE_BRAIN="byo_provider")
+    assert c._brain_for(None) == "byo_provider"
+
+
+def test_packet_brain_honored_only_when_opted_in(monkeypatch):
+    c = _client(monkeypatch, BRIDGE_ALLOW_PACKET_BRAIN="1")
+    assert c._brain_for("byo_provider") == "byo_provider"
+    assert c._brain_for("claude_code_subscription") == "claude_code_subscription"
+    assert c._brain_for("bogus") == "claude_code_subscription"  # unknown -> safe default
+
+
 class _Resp:
     def __init__(self, status, body):
         self.status_code = status

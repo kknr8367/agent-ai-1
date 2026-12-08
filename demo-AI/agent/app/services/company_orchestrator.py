@@ -457,6 +457,8 @@ class CompanyOrchestrator:
             meta={
                 "title": item.title, "phase": item.role, "mode": mode,
                 "revision": revision, "workspace_subdir": subdir,
+                # Per-product brain override; None → control-plane default_brain.
+                "brain": (product.meta or {}).get("brain"),
             },
         )
         return task

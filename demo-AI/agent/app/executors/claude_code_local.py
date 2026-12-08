@@ -110,6 +110,11 @@ class ClaudeCodeLocalExecutor(Executor):
         """Insert without committing so workflow state and the queue can advance atomically."""
         settings = self.settings
         company_mode = meta.get("mode")
+        # Which brain runs this packet: per-mission override, else the control
+        # plane default. Validated to the known set (never trust free text).
+        brain = meta.get("brain") or settings.default_brain
+        if brain not in ("claude_code_subscription", "byo_provider"):
+            brain = "claude_code_subscription"
         args = meta.get("claude_args") or list(DEFAULT_CLAUDE_ARGS)
         if company_mode:
             args = ["-p", "--output-format", "text", "--restricted", "--no-session-persistence",
@@ -138,7 +143,7 @@ class ClaudeCodeLocalExecutor(Executor):
                     "author_name": settings.git_author_name,
                     "author_email": settings.git_author_email,
                 },
-                "brain": "claude_code_subscription",
+                "brain": brain,
                 "created_at": datetime.now(timezone.utc).isoformat(),
             },
         )

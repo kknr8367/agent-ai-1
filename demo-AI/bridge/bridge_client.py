@@ -542,11 +542,21 @@ class BridgeClient:
             )
         return {**info, **self._git_artifacts(workdir)}
 
-    def _run_brain(self, prompt: str, cwd: str, claude_args: list[str], packet_id: int, mode: str) -> dict[str, Any]:
-        """Dispatch the innermost coding step. Claude Code by default; the
-        bring-your-own provider loop when BRIDGE_BRAIN=byo_provider. Same
-        worktree, same git_publish / quality checks either way."""
-        if env("BRIDGE_BRAIN") == "byo_provider":
+    def _brain_for(self, packet_brain: str | None) -> str:
+        """Resolve which brain runs a packet. The operator's own env is the trust
+        boundary: the control-plane's per-mission choice is honored only when the
+        operator opts in with BRIDGE_ALLOW_PACKET_BRAIN. Otherwise BRIDGE_BRAIN
+        (operator default) decides, exactly as in B1."""
+        allow = env("BRIDGE_ALLOW_PACKET_BRAIN", "").lower() in {"1", "true", "yes"}
+        if allow and packet_brain in {"byo_provider", "claude_code_subscription"}:
+            return packet_brain
+        return "byo_provider" if env("BRIDGE_BRAIN") == "byo_provider" else "claude_code_subscription"
+
+    def _run_brain(self, prompt: str, cwd: str, claude_args: list[str], packet_id: int,
+                   mode: str, packet_brain: str | None = None) -> dict[str, Any]:
+        """Dispatch the innermost coding step: Claude Code, or the bring-your-own
+        provider loop. Same worktree, same git_publish / quality checks either way."""
+        if self._brain_for(packet_brain) == "byo_provider":
             from byo_agent import run_byo_agent  # lazy: no httpx for claude-only workers
             return run_byo_agent(prompt, cwd, packet_id, mode,
                                  post_log=lambda m, s="stdout": self.post_log(packet_id, m, s))
@@ -561,6 +571,7 @@ class BridgeClient:
                 raise ValueError("Work packet path leaves the configured CloudOps workspace")
             cwd = str(scoped)
         mode = payload.get("mode", "write")
+        packet_brain = payload.get("brain")
         git_cfg = payload.get("git") or {}
         prompt = payload.get("prompt") or ""
         # The control plane is not a trust boundary for CLI permission flags.
@@ -586,7 +597,7 @@ class BridgeClient:
             if mode == "checks":
                 return {"success": False, "stderr": "Automation did not run in dry-run mode.",
                         "artifacts": {"dry_run": True}}
-            return self._run_brain(prompt, cwd, claude_args, packet_id, mode)
+            return self._run_brain(prompt, cwd, claude_args, packet_id, mode, packet_brain)
         with tempfile.TemporaryDirectory(prefix="cloudops-work-") as tmp:
             checkout = Path(tmp) / "repo"
             root = self._repo_root(cwd)
@@ -606,7 +617,7 @@ class BridgeClient:
                         raise ValueError("QA needs a pinned revision published on the configured delivery branch")
                     result = self._quality_checks(checkout, packet_id, workdir)
                 else:
-                    result = self._run_brain(prompt, str(workdir), claude_args, packet_id, mode)
+                    result = self._run_brain(prompt, str(workdir), claude_args, packet_id, mode, packet_brain)
                 artifacts = dict(result.get("artifacts") or {})
                 if result.get("success") and not artifacts.get("claude_missing"):
                     if mode == "write":
