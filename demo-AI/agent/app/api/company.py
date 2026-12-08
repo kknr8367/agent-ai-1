@@ -104,9 +104,9 @@ def dashboard(db: Session = Depends(get_db), blocker_offset: int = Query(0, ge=0
         "cap_usd": settings.daily_spend_cap_usd,
     }
     snap["governance"] = {
-        "unsupervised_production": settings.allow_unsupervised_production,
         "auto_approve_low_risk": settings.auto_approve_low_risk,
         "unattended_mode": settings.unattended_mode,
+        "high_stakes_require_release_authority": True,
     }
     return snap
 

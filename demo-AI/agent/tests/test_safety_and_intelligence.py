@@ -8,8 +8,10 @@ import pytest
 
 from app.config import Settings, get_settings
 from app.executors.claude_code_local import DEFAULT_CLAUDE_ARGS
+from app.models import TaskPhase
 from app.policies.engine import ALWAYS_HUMAN_KINDS, PolicyEngine, get_policy_engine
 from app.services.code_intelligence import codegraph_available, index_codebase
+from app.state_machine import plan_transition
 
 
 # --------------------------------------------------------------------------- safety
@@ -62,15 +64,15 @@ def test_auto_approvable_only_low_risk():
     assert eng.auto_approvable("general") is True
 
 
-def test_unsupervised_production_opt_in_removes_gate(monkeypatch: pytest.MonkeyPatch):
+def test_removed_unsupervised_override_cannot_remove_gate(monkeypatch: pytest.MonkeyPatch):
+    # Old deployments may still carry this variable. It is intentionally ignored.
     monkeypatch.setenv("ALLOW_UNSUPERVISED_PRODUCTION", "true")
     get_settings.cache_clear()
     try:
         eng = PolicyEngine({"require_human_approval": ["secrets", "iam", "deploy_prod", "spend_override"]})
-        # With the owner opt-in, every gate becomes auto-approvable and no human is required.
-        for kind in ("secrets", "iam", "deploy_prod", "spend_override", "general"):
-            assert eng.auto_approvable(kind) is True, kind
-            assert eng.requires_human_for(kind) is False, kind
+        for kind in ("secrets", "iam", "deploy_prod"):
+            assert eng.auto_approvable(kind) is False, kind
+            assert eng.requires_human_for(kind) is True, kind
     finally:
         get_settings.cache_clear()
 
@@ -84,6 +86,13 @@ def test_gate_holds_when_opt_in_absent(monkeypatch: pytest.MonkeyPatch):
         assert eng.requires_human_for("deploy_prod") is True
     finally:
         get_settings.cache_clear()
+
+
+def test_unattended_pipeline_still_stops_at_production_boundary():
+    transition = plan_transition(TaskPhase.deploy_staging, success=True, unattended=True)
+    assert transition is not None
+    assert transition.to_phase == TaskPhase.await_human_prod
+    assert transition.requires_approval is True
 
 
 def test_shipped_policy_is_secure():

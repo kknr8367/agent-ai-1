@@ -3,11 +3,31 @@ from pathlib import Path
 
 import pytest
 
-from bridge.bridge_client import BridgeClient
+from bridge.bridge_client import BridgeClient, DEFAULT_CLAUDE_ARGS
 
 
 def git(root: Path, *args: str) -> str:
     return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
+
+
+def test_bridge_never_accepts_permission_bypass_from_packets(tmp_path, monkeypatch):
+    worker = BridgeClient("http://127.0.0.1:8080", "test", "test", str(tmp_path),
+                          "claude", 1, 10, True, False, 5)
+    monkeypatch.setattr(worker, "post_log", lambda *_: None)
+    captured = {}
+
+    def run(_prompt, _cwd, args, _packet_id):
+        captured["args"] = args
+        return {"success": True, "stdout": "ok", "artifacts": {}}
+
+    monkeypatch.setattr(worker, "run_claude", run)
+    worker._execute_packet({
+        "mode": "write",
+        "claude_args": ["-p", "--dangerously-skip-permissions"],
+    }, 1, "unsafe legacy packet")
+    assert captured["args"] == DEFAULT_CLAUDE_ARGS
+    assert "--dangerously-skip-permissions" not in captured["args"]
+    assert "Bash" not in ",".join(captured["args"])
 
 
 def test_bridge_uses_disposable_checkout_and_never_publishes_failed_work(tmp_path, monkeypatch):

@@ -85,15 +85,6 @@ class Settings(BaseSettings):
     # always wait for a human regardless of this flag. Does not require unattended.
     auto_approve_low_risk: bool = False
 
-    # DANGER — owner opt-in for fully unsupervised operation. When true, the agent
-    # auto-approves EVERY gate (secrets, IAM, production deploys, spend) with no
-    # human, removing the standing safety gate. Intended only for an owner who
-    # deliberately accepts that risk on their own system; leave false in any
-    # shared/committed config. This does not add correctness guarantees,
-    # evaluation, or rollback — it only removes the human checkpoint. Actual
-    # production deploys still also require the existing auto_deploy_production /
-    # ops_allow_prod_releases settings and a configured deploy target.
-    allow_unsupervised_production: bool = False
     auto_deploy_staging: bool = False
     auto_deploy_production: bool = False
     gcp_project_id: str | None = None
@@ -120,6 +111,10 @@ class Settings(BaseSettings):
     ops_release_runner_token: str = ""
     ops_allow_prod_releases: bool = False
     ops_disk_watermark: float = Field(default=0.85, ge=0.5, le=0.99)
+
+    # Secret values may use the local demo store only outside production.
+    # Production uses workload identity + GCP Secret Manager.
+    secret_backend: Literal["local", "gcp"] = "local"
 
     # POWER MODE — maximum throughput / productivity
     power_mode: bool = True

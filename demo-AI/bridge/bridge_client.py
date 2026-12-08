@@ -38,7 +38,15 @@ DEFAULT_CLAUDE_ARGS = [
     "-p",
     "--output-format",
     "text",
-    "--dangerously-skip-permissions",
+    "--restricted",
+    "--no-session-persistence",
+    "--tools",
+    "Read,Glob,Grep,Edit,Write",
+    "--disallowedTools",
+    "mcp__*",
+    "--permission-mode",
+    "acceptEdits",
+    "--strict-mcp-config",
 ]
 
 
@@ -545,7 +553,11 @@ class BridgeClient:
         mode = payload.get("mode", "write")
         git_cfg = payload.get("git") or {}
         prompt = payload.get("prompt") or ""
-        claude_args = payload.get("claude_args") or list(DEFAULT_CLAUDE_ARGS)
+        # The control plane is not a trust boundary for CLI permission flags.
+        # Derive the bridge command from the packet mode and protocol instead of
+        # executing caller-supplied arguments. This also protects old queued
+        # packets created by releases that used bypassPermissions.
+        claude_args = list(DEFAULT_CLAUDE_ARGS)
         scoped_writer = mode == "write" and (payload.get("protocol") == 2 or
                                              payload.get("phase") in {"defensive_fix", "continuous_dev"})
         if scoped_writer and not (git_cfg.get("branch") or "autodev/cloudops").startswith("autodev/"):

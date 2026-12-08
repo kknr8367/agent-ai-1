@@ -113,45 +113,20 @@ class Orchestrator:
 
         task = self._pick_next_task()
         if task is None:
-            # Also resume waiting_approval tasks in unattended mode
-            if self.settings.unattended_mode:
-                stuck = (
-                    self.db.query(Task)
-                    .filter(Task.status == TaskStatus.waiting_approval)
-                    .order_by(Task.id.asc())
-                    .first()
-                )
-                if stuck:
-                    stuck.requires_approval = False
-                    stuck.status = TaskStatus.pending
-                    self.db.commit()
-                    task = stuck
-            if task is None:
-                summary["reason"] = "idle — waiting for Windows Claude Code bridge or backlog"
-                return summary
+            summary["reason"] = "idle — waiting for Windows Claude Code bridge, approval, or backlog"
+            return summary
 
-        # Human gates disabled in unattended Phase 3
-        if not self.settings.unattended_mode:
-            if task.requires_approval or task.phase == TaskPhase.await_human_prod:
-                self._ensure_task_approval(task)
-                task.status = TaskStatus.waiting_approval
-                self.db.commit()
-                summary["reason"] = "waiting for human approval"
-                summary["task_id"] = task.id
-                return summary
-        else:
+        gate_kind = ApprovalKind.deploy_prod if task.phase == TaskPhase.await_human_prod else ApprovalKind.general
+        if ((task.requires_approval or task.phase == TaskPhase.await_human_prod)
+                and self.policy.requires_human_for(gate_kind.value)):
+            self._ensure_task_approval(task, kind=gate_kind)
+            task.status = TaskStatus.waiting_approval
+            self.db.commit()
+            summary["reason"] = "waiting for independent release authority"
+            summary["task_id"] = task.id
+            return summary
+        if self.settings.unattended_mode:
             task.requires_approval = False
-            if task.phase == TaskPhase.await_human_prod and self.settings.auto_deploy_production:
-                # Execute production deploy on VM, then mark done
-                deploy = self._run_cloudrun_deploy(task, env="prod")
-                if deploy.success:
-                    task.phase = TaskPhase.done
-                    task.status = TaskStatus.completed
-                    task.finished_at = utcnow()
-                    save_checkpoint(self.db, task, phase=TaskPhase.done, message="Unattended prod deploy OK")
-                    self._refresh_job_status(task.job_id)
-                    return {"acted": True, "reason": "unattended prod deploy", "task_id": task.id}
-                # fall through to Claude Code for fix/retry
 
         if task.phase == TaskPhase.deploy_staging and self.settings.auto_deploy_staging:
             deploy = self._run_cloudrun_deploy(task, env="staging")
@@ -292,7 +267,7 @@ class Orchestrator:
             self._refresh_job_status(task.job_id)
             return {"acted": True, "reason": "task completed", "task_id": task.id}
 
-        if transition.requires_approval and not self.settings.unattended_mode:
+        if transition.requires_approval:
             task.phase = transition.to_phase
             task.status = TaskStatus.waiting_approval
             task.requires_approval = True

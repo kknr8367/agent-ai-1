@@ -427,6 +427,18 @@ def test_named_operator_roles_and_audit(client: TestClient, monkeypatch, caplog)
     assert run["evidence"]["requested_by"] == "rollout-owner"
     assert client.post(f"{endpoint}/release/{run['id']}/cancel", headers=auth("product-owner")).status_code == 403
     assert client.post(f"{endpoint}/release/{run['id']}/cancel", headers=auth("rollout-owner")).is_success
+    approval = client.post(
+        "/api/approvals", headers=auth("product-owner"),
+        json={"kind": "deploy_prod", "title": "Promote verified release"},
+    ).json()
+    decision = {"approved": True, "decided_by": "spoofed-owner"}
+    assert client.post(
+        f"/api/approvals/{approval['id']}/decide", headers=auth("product-owner"), json=decision,
+    ).status_code == 403
+    approved = client.post(
+        f"/api/approvals/{approval['id']}/decide", headers=auth("rollout-owner"), json=decision,
+    )
+    assert approved.is_success and approved.json()["decided_by"] == "rollout-owner"
     audit = [record.message for record in caplog.records if record.name == "agent.audit"]
     assert any('"actor":"audit-reader"' in line and '"status":403' in line for line in audit)
     assert any('"actor":"rollout-owner"' in line and '"status":202' in line for line in audit)

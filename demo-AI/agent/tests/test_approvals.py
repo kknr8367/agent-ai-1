@@ -65,7 +65,7 @@ def test_pending_list_then_approve(client: TestClient):
     assert decided.status_code == 200
     body = decided.json()
     assert body["status"] == "approved"
-    assert body["decided_by"] == "release-manager"
+    assert body["decided_by"] == "legacy-token"
 
     # No longer in the pending list.
     pending_after = client.get("/api/approvals", headers=HEADERS).json()

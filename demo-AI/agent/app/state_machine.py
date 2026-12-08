@@ -15,12 +15,11 @@ PHASE_ORDER: list[TaskPhase] = [
     TaskPhase.review,
     TaskPhase.pr,
     TaskPhase.deploy_staging,
-    TaskPhase.await_human_prod,  # retained enum; unattended mode auto-advances through it
+    TaskPhase.await_human_prod,
     TaskPhase.done,
 ]
 
-# Legacy name — empty when unattended; orchestrator still consults settings.unattended_mode
-HUMAN_GATED_PHASES: set[TaskPhase] = set()
+HUMAN_GATED_PHASES: set[TaskPhase] = {TaskPhase.await_human_prod}
 
 AUTO_ADVANCE = set(PHASE_ORDER) - {TaskPhase.done}
 
@@ -59,10 +58,9 @@ def plan_transition(
     nxt = next_phase(current)
     if nxt is None:
         return None
-    # Unattended Phase 3: never block on await_human_prod
-    gated = False
-    if not unattended and nxt == TaskPhase.await_human_prod:
-        gated = True
+    # Production promotion is always independently authorized. Unattended mode
+    # applies to routine engineering phases, not to the release boundary.
+    gated = nxt in HUMAN_GATED_PHASES
     return Transition(
         from_phase=current,
         to_phase=nxt,
@@ -97,10 +95,8 @@ def phase_prompt_suffix(phase: TaskPhase, *, unattended: bool = True) -> str:
             "Run/prepare deploy/cloudrun/deploy.sh for staging. Unattended mode executes staging deploy."
         ),
         TaskPhase.await_human_prod: (
-            "UNATTENDED: treat as production promote step. Run Cloud Run prod deploy via deploy.sh "
-            "with ENV=prod if AUTO_DEPLOY_PRODUCTION=true. Still forbid terraform destroy / project delete."
-            if unattended
-            else "Wait for human approval before production deploy."
+            "Wait for an independent release authority before production promotion. "
+            "Do not deploy, alter IAM, or request production secrets from this phase."
         ),
         TaskPhase.done: "Task complete. No further action.",
     }

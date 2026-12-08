@@ -112,8 +112,21 @@ The following landed on `add-demo-ai-project` (defaults are now **secure/opt-in*
   `agent/app/services/code_intelligence.py` replaces the 30-dir scan with a language /
   manifest / module-map / repo inventory and detects a `.codegraph/` index; the mission
   packet and seeded goals now tell the agent to prefer `codegraph explore`.
-- **Tests** — `agent/tests/test_safety_and_intelligence.py` (7 tests) cover all of the
-  above. Suite: 38 passed, 5 skipped, 1 pre-existing Windows-only `fsync` failure.
+- **Tests** — safety, bridge, production, approval and code-intelligence tests cover
+  the controls above; GitHub CI is the authoritative Python 3.12/Linux gate.
+
+Additional production hardening now landed:
+
+- The Windows bridge derives permission flags locally and ignores packet-supplied
+  permission modes; no execution path defaults to `--dangerously-skip-permissions`.
+- The full unsupervised-production override was removed. Routine engineering may
+  run unattended, but secrets, IAM, spend overrides, dangerous commands and
+  production promotion retain an independent release-manager gate.
+- Approval identity and role are enforced by the API, not only by the console.
+- Production startup requires managed PostgreSQL and GCP Secret Manager; SQLite
+  and the local JSON secret store are development-only.
+- GitHub CI now gates Python tests, the console production build, dependency
+  audits, container builds and CodeQL analysis.
 
 Still open: wiring `requires_human_for` into the live release path, sandboxed per-task
 credentials, and Phases 2–4 below.

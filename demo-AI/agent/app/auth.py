@@ -66,6 +66,10 @@ def validate_operator_config(settings: Settings) -> None:
                 or settings.auto_deploy_staging or settings.auto_deploy_production
                 or not settings.git_branch.startswith("autodev/")):
             raise ValueError("Production mode requires agent-only loops, an autodev/ branch, and manual releases.")
+        if settings.secret_backend != "gcp" or not settings.gcp_project_id:
+            raise ValueError("Production mode requires SECRET_BACKEND=gcp and GCP_PROJECT_ID.")
+        if not settings.database_url.startswith("postgresql+psycopg://"):
+            raise ValueError("Production mode requires PostgreSQL; SQLite is development-only.")
 
 
 def require_api_token(request: Request, authorization: str | None = Header(default=None)) -> Operator:

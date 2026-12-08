@@ -42,6 +42,7 @@ services:
       POWER_BRIDGE_WORKERS: ${POWER_BRIDGE_WORKERS:-2}
       GCP_PROJECT_ID: ${GCP_PROJECT_ID:-}
       GCP_REGION: ${GCP_REGION:-us-central1}
+      SECRET_BACKEND: ${SECRET_BACKEND:-local}
       WORKSPACE_PATH: /workspace/repo/product
       MISSION_PACK: cloudops-platform
       ENABLE_SCHEDULER: ${ENABLE_SCHEDULER:-true}

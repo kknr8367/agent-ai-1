@@ -29,7 +29,6 @@ type SecretDraft = { name: string; value: string };
 export default function ApprovalsPage() {
   const [rows, setRows] = useState<Approval[] | null>(null);
   const [identity, setIdentity] = useState<OperatorIdentity | null>(null);
-  const [unsupervised, setUnsupervised] = useState(false);
   const [busy, setBusy] = useState<number | null>(null);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -53,7 +52,9 @@ export default function ApprovalsPage() {
     if (signal?.aborted) return;
     setRows(pending);
     setIdentity(account);
-    setUnsupervised(Boolean(dash.governance?.unsupervised_production));
+    if (!dash.governance?.high_stakes_require_release_authority) {
+      throw new Error("The agent did not report an enforced high-stakes release gate.");
+    }
     setError("");
   }, []);
 
@@ -124,9 +125,6 @@ export default function ApprovalsPage() {
       <div className="hero-actions"><Link className="dashboard-cta" href="/">Mission Control</Link></div>
     </section>
 
-    {unsupervised && <p className="err" role="alert" style={{ fontWeight: 600 }}>
-      ⚠ Unsupervised production is ON — the agent is approving secrets, IAM and production deploys itself. This queue will usually be empty. Unset ALLOW_UNSUPERVISED_PRODUCTION to restore human review.
-    </p>}
     {error && <p className="err" role="alert">{error}</p>}
     {notice && <p className="muted" role="status">{notice}</p>}
     {!rows && <p className="muted"><Link className="inline-link" href="/">Set the operator credential in Mission Control</Link> to load approvals.</p>}

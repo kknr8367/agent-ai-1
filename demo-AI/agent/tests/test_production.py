@@ -20,7 +20,8 @@ def test_production_validation_rejects_bad_credentials_and_legacy_loops():
     config = Settings(
         _env_file=None, bridge_token=bridge_token, agent_production_mode=True, legacy_mission_enabled=False,
         living_system_enabled=False, watchdog_product_services=False, agent_operator_keys=json.dumps(operators),
-        ops_release_runner_token="",
+        ops_release_runner_token="", secret_backend="gcp", gcp_project_id="test-project",
+        database_url="postgresql+psycopg://agent:test@db/agent",
     )
     validate_operator_config(config)
     with pytest.raises(ValueError, match="named write-enabled"):
@@ -31,6 +32,10 @@ def test_production_validation_rejects_bad_credentials_and_legacy_loops():
         validate_operator_config(config.model_copy(update={"ops_release_runner_token": bridge_token}))
     with pytest.raises(ValueError, match="Invalid AGENT_OPERATOR_KEYS"):
         validate_operator_config(config.model_copy(update={"agent_operator_keys": json.dumps(operators * 2)}))
+    with pytest.raises(ValueError, match="SECRET_BACKEND=gcp"):
+        validate_operator_config(config.model_copy(update={"secret_backend": "local"}))
+    with pytest.raises(ValueError, match="PostgreSQL"):
+        validate_operator_config(config.model_copy(update={"database_url": "sqlite:///agent.db"}))
 
 
 def test_online_backup_includes_wal_and_fences_cloud_run_and_worker_on_restore(tmp_path):
