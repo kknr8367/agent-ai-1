@@ -35,9 +35,13 @@ right to it. The gap between "impressive demo" and "runs a security company" is 
   with the Anthropic API deliberately disabled on the VM (`executors/claude_code_local.py`).
 - **Watchdog / self-heal** — disk pressure cleanup, stale-packet reclaim, service heal
   (`services/watchdog.py`).
-- **Online DB backup** with verification and fences (`app/backup.py`).
+- **Managed data plane** — private-schema Supabase Postgres operational state,
+  BigQuery audit outbox, and create-only GCS logical archives.
 
-### 2.2 Blocking weaknesses
+### 2.2 Original blocking weaknesses
+
+Sections A–B describe the branch as first reviewed; the implemented controls in
+section 3b now address them. Sections C–F remain roadmap items unless noted.
 
 **A. The executor runs with safety off.**
 `executors/claude_code_local.py` invokes the CLI with `--dangerously-skip-permissions`, so Claude
@@ -60,9 +64,10 @@ on — which is the shipped `.env.example` default. `check_spend()` only *logs* 
 For a dozen-repo product this is not a usable model of the system. (Note: CodeGraph already indexes
 the HorizonVigil estate and is unused here.)
 
-**D. Single points of failure / no scale.**
-SQLite on one VM; one Windows bridge running a personal Claude Code subscription login. If the
-bridge is offline the whole system pauses. No HA, no multi-tenant, no worker pool isolation.
+**D. Execution remains a single point of failure.**
+Operational state has moved from production SQLite to Supabase Postgres, but one Windows bridge
+still runs a personal Claude Code subscription login. If the bridge is offline the whole system
+pauses. There is no horizontally scalable, isolated worker pool yet.
 
 **E. Coordination is sequential, not a real team.**
 "Roles" are ordered steps on a shared branch; writes are serialized. Multiple real agents with
@@ -83,9 +88,9 @@ regression gates beyond that, and `done` explicitly means "outputs produced," no
 | Mandatory PR + review, no direct prod writes | ✗ | Auto-approve + push allowed by config |
 | Sandboxed, network-scoped execution | ✗ | Runs on a box with that box's full rights |
 | Deep multi-repo code intelligence | ✗ | 30-dir README scan only |
-| HA / durable state / horizontal workers | ✗ | Single VM + SQLite + one bridge |
+| HA / durable state / horizontal workers | partial | Supabase state is durable; one bridge remains |
 | Output-quality evals & regression gates | ✗ | Target tests only |
-| Immutable audit trail + per-action cost | partial | Basic operator log |
+| Immutable audit trail + per-action cost | partial | Durable BigQuery operator audit; cost attribution remains |
 | Staged rollout + health checks + auto-rollback | partial | Hooks exist; disabled by default |
 | True multi-agent coordination/memory | ✗ | Sequential steps on one branch |
 | Secret/IAM/prod change human gate | ✗ | Auto-approved in unattended mode |
@@ -123,10 +128,13 @@ Additional production hardening now landed:
   run unattended, but secrets, IAM, spend overrides, dangerous commands and
   production promotion retain an independent release-manager gate.
 - Approval identity and role are enforced by the API, not only by the console.
-- Production startup requires managed PostgreSQL and GCP Secret Manager; SQLite
-  and the local JSON secret store are development-only.
+- Production startup requires Supabase-compatible PostgreSQL, BigQuery audit
+  delivery, a private GCS archive bucket, and GCP Secret Manager; SQLite and the
+  local JSON secret store are development-only. Tables live in the private
+  `agent_private` schema and the BigQuery exporter uses a durable outbox.
 - GitHub CI now gates Python tests, the console production build, dependency
-  audits, container builds and CodeQL analysis.
+  audits, container builds, and a real Postgres private-schema smoke test. CodeQL
+  was intentionally replaced by executable Supabase/BigQuery/GCS infrastructure.
 
 Still open: wiring `requires_human_for` into the live release path, sandboxed per-task
 credentials, and Phases 2–4 below.
@@ -153,7 +161,7 @@ Effort is rough, in **engineer-weeks (ew)**, assuming 1–2 senior engineers. Tr
 ### Phase 2 — Sandboxed, reliable execution (≈6–10 ew)
 - Ephemeral, **network-restricted containers** per task; kill the single-Windows-bridge SPOF with
   a pool of sandboxed workers.
-- Move state **SQLite → Postgres** (already an optional path); add HA.
+- Validate Supabase PITR/failover drills and add control-plane process HA.
 - Output-quality **evals + regression gates**; staged rollout with real health checks and
   **auto-rollback** (the ops hooks exist but are off).
 

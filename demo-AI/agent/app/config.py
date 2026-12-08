@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     host: str = "0.0.0.0"
     port: int = 8080
     database_url: str = "sqlite:///./data/agent.db"
+    database_pool_mode: Literal["direct", "session", "transaction"] = "direct"
     redis_url: str | None = None
 
     # Auth for bridge + API
@@ -115,6 +116,19 @@ class Settings(BaseSettings):
     # Secret values may use the local demo store only outside production.
     # Production uses workload identity + GCP Secret Manager.
     secret_backend: Literal["local", "gcp"] = "local"
+
+    # Production data plane. Supabase Postgres remains the operational source
+    # of truth; BigQuery receives an asynchronous audit copy and GCS receives
+    # encrypted-at-rest logical archives. No service-account key files are used.
+    bigquery_enabled: bool = False
+    bigquery_project_id: str | None = None
+    bigquery_dataset: str = "horizonvigil_agent"
+    bigquery_audit_table: str = "operator_audit"
+    bigquery_location: str = "US"
+    bigquery_flush_seconds: int = Field(default=30, ge=10, le=3600)
+    gcs_archive_bucket: str | None = None
+    gcs_archive_prefix: str = "agent-control-plane"
+    gcs_archive_hours: int = Field(default=24, ge=1, le=168)
 
     # POWER MODE — maximum throughput / productivity
     power_mode: bool = True

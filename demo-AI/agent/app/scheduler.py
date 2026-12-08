@@ -109,6 +109,28 @@ def _production_monitor() -> None:
             logger.info("agent_production_healthy")
 
 
+def _audit_export() -> None:
+    try:
+        from .services.audit_export import flush_bigquery_audit
+
+        flush_bigquery_audit()
+        record_tick("bigquery_audit")
+    except Exception:  # noqa: BLE001 - the outbox is intentionally retryable
+        logger.exception("BigQuery audit export failed")
+
+
+def _cloud_archive() -> None:
+    try:
+        from .services.cloud_archive import archive_control_plane
+
+        uri = archive_control_plane()
+        if uri:
+            logger.info("GCS control-plane archive created: %s", uri)
+            record_tick("gcs_archive")
+    except Exception:  # noqa: BLE001 - next scheduled archive retries
+        logger.exception("GCS control-plane archive failed")
+
+
 def start_scheduler() -> BackgroundScheduler | None:
     global _scheduler
     settings = get_settings()
@@ -190,6 +212,18 @@ def start_scheduler() -> BackgroundScheduler | None:
     if settings.agent_production_mode:
         _scheduler.add_job(
             _production_monitor, "interval", seconds=60, id="production_monitor",
+            replace_existing=True, max_instances=1, coalesce=True,
+        )
+    if settings.bigquery_enabled:
+        _scheduler.add_job(
+            _audit_export, "interval", seconds=settings.bigquery_flush_seconds,
+            next_run_time=utcnow(), id="bigquery_audit",
+            replace_existing=True, max_instances=1, coalesce=True,
+        )
+    if settings.gcs_archive_bucket:
+        _scheduler.add_job(
+            _cloud_archive, "interval", hours=settings.gcs_archive_hours,
+            next_run_time=utcnow(), id="gcs_archive",
             replace_existing=True, max_instances=1, coalesce=True,
         )
     _scheduler.start()

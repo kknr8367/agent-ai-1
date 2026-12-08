@@ -139,7 +139,7 @@ remote "(if ! sudo test -e /etc/cloudops/env; then sudo install -m 600 '$remote_
   curl --retry 5 --retry-connrefused -fsS http://127.0.0.1:8080/health"
 
 echo "==> Done"
-echo "Install the backup timer and perform the restore drill in deploy/vm/PRODUCTION.md."
+echo "Configure Supabase, BigQuery, and GCS, then perform the restore drill in deploy/vm/PRODUCTION.md."
 if [[ "$MODE" == "iap" ]]; then
   echo "On Windows Server: bridge\\windows\\Start-All.ps1 -Instance $TARGET -Zone $ZONE"
 fi

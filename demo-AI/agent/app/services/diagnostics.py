@@ -34,6 +34,10 @@ def scheduler_health(settings: Settings) -> dict:
             ) else settings.company_tick_seconds
         if settings.watchdog_enabled:
             expected["watchdog"] = settings.watchdog_tick_seconds
+        if settings.bigquery_enabled:
+            expected["bigquery_audit"] = settings.bigquery_flush_seconds
+        if settings.gcs_archive_bucket:
+            expected["gcs_archive"] = settings.gcs_archive_hours * 3600
     with _lock:
         successes = dict(_last_success)
     now = utcnow()

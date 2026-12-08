@@ -30,6 +30,46 @@ jobs:
       - run: python -m pytest agent/tests -q
       - run: python -m compileall -q agent/app bridge
 
+  supabase-postgres-smoke:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: agent
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d agent"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: demo-AI
+    env:
+      DATABASE_URL: postgresql+psycopg://postgres:postgres@127.0.0.1:5432/agent
+      DATABASE_POOL_MODE: direct
+      PYTHONPATH: agent
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: demo-AI/agent/requirements.txt
+      - run: python -m pip install -r agent/requirements.txt
+      - name: Verify private operational schema
+        run: >-
+          python -c "from sqlalchemy import inspect;
+          from app.db import PRIVATE_SCHEMA, engine, init_db;
+          init_db();
+          assert 'jobs' in inspect(engine).get_table_names(schema=PRIVATE_SCHEMA);
+          assert 'audit_outbox' in inspect(engine).get_table_names(schema=PRIVATE_SCHEMA);
+          assert 'jobs' not in inspect(engine).get_table_names(schema='public')"
+
   console-build:
     runs-on: ubuntu-latest
     defaults:

@@ -22,6 +22,7 @@ def test_production_validation_rejects_bad_credentials_and_legacy_loops():
         living_system_enabled=False, watchdog_product_services=False, agent_operator_keys=json.dumps(operators),
         ops_release_runner_token="", secret_backend="gcp", gcp_project_id="test-project",
         database_url="postgresql+psycopg://agent:test@db/agent",
+        bigquery_enabled=True, bigquery_project_id="test-project", gcs_archive_bucket="private-agent-archive",
     )
     validate_operator_config(config)
     with pytest.raises(ValueError, match="named write-enabled"):
@@ -36,6 +37,10 @@ def test_production_validation_rejects_bad_credentials_and_legacy_loops():
         validate_operator_config(config.model_copy(update={"secret_backend": "local"}))
     with pytest.raises(ValueError, match="PostgreSQL"):
         validate_operator_config(config.model_copy(update={"database_url": "sqlite:///agent.db"}))
+    with pytest.raises(ValueError, match="BigQuery"):
+        validate_operator_config(config.model_copy(update={"bigquery_enabled": False}))
+    with pytest.raises(ValueError, match="GCS"):
+        validate_operator_config(config.model_copy(update={"gcs_archive_bucket": None}))
 
 
 def test_online_backup_includes_wal_and_fences_cloud_run_and_worker_on_restore(tmp_path):

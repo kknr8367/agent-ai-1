@@ -16,5 +16,7 @@ python-multipart==0.0.34
 anthropic==0.42.0
 redis==5.2.1
 google-cloud-secret-manager>=2.25,<3
+google-cloud-bigquery>=3.38,<4
+google-cloud-storage>=3.7,<4
 pytest==9.2.0
 pytest-asyncio==1.5.0

@@ -290,3 +290,21 @@ class OperationsRun(Base):
     evidence: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AuditOutbox(Base):
+    """Durable transaction outbox for delivery to BigQuery."""
+
+    __tablename__ = "audit_outbox"
+
+    event_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    actor: Mapped[str] = mapped_column(String(96), index=True)
+    role: Mapped[str] = mapped_column(String(32))
+    method: Mapped[str] = mapped_column(String(12))
+    route: Mapped[str] = mapped_column(String(256), index=True)
+    status_code: Mapped[int] = mapped_column(Integer)
+    delivery_state: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    last_error: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

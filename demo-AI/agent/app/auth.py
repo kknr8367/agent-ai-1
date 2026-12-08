@@ -70,6 +70,10 @@ def validate_operator_config(settings: Settings) -> None:
             raise ValueError("Production mode requires SECRET_BACKEND=gcp and GCP_PROJECT_ID.")
         if not settings.database_url.startswith("postgresql+psycopg://"):
             raise ValueError("Production mode requires PostgreSQL; SQLite is development-only.")
+        if not settings.bigquery_enabled or not (settings.bigquery_project_id or settings.gcp_project_id):
+            raise ValueError("Production mode requires BigQuery audit delivery and a project ID.")
+        if not settings.gcs_archive_bucket:
+            raise ValueError("Production mode requires a private GCS archive bucket.")
 
 
 def require_api_token(request: Request, authorization: str | None = Header(default=None)) -> Operator:
@@ -102,6 +106,12 @@ def log_operator_write(request: Request, code: int) -> None:
             "route": getattr(request.scope.get("route"), "path", "unknown"),
             "status": code,
         }, separators=(",", ":")))
+        try:
+            from .services.audit_export import enqueue_operator_action
+
+            enqueue_operator_action(actor, request, code)
+        except Exception:  # noqa: BLE001 - file logging remains available if DB is degraded
+            audit_log.exception("operator_audit_outbox_failed")
 
 
 def require_bridge_token(authorization: str | None = Header(default=None)) -> None:

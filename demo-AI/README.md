@@ -4,7 +4,7 @@ This project develops the AI agent and its Mission Control console. CloudOps is 
 
 ## Run on a GCP Linux VM
 
-For a team deployment, follow the [production runbook](deploy/vm/PRODUCTION.md) for named access, diagnostics, backup, and the live rollout checks. The steps below also support local development with a shared token.
+For a team deployment, follow the [production runbook](deploy/vm/PRODUCTION.md) for named access, Supabase Postgres, BigQuery audit delivery, GCS archives, diagnostics, and live rollout checks. The steps below also support local SQLite development with a shared token.
 
 1. Use a Git checkout with Docker and the Compose v2 plugin. Copy `.env.example` to `.env`, set distinct `API_TOKEN` and `BRIDGE_TOKEN` values, and configure the delivery branch shared with the Windows clone.
 2. On the VM, optionally set `AGENT_WORKSPACE_HOST` in `.env` to the external target checkout. Run `./scripts/start-production.sh` to start the agent API and Mission Control on loopback. It never starts the target.
