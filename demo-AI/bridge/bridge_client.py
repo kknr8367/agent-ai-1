@@ -542,6 +542,16 @@ class BridgeClient:
             )
         return {**info, **self._git_artifacts(workdir)}
 
+    def _run_brain(self, prompt: str, cwd: str, claude_args: list[str], packet_id: int, mode: str) -> dict[str, Any]:
+        """Dispatch the innermost coding step. Claude Code by default; the
+        bring-your-own provider loop when BRIDGE_BRAIN=byo_provider. Same
+        worktree, same git_publish / quality checks either way."""
+        if env("BRIDGE_BRAIN") == "byo_provider":
+            from byo_agent import run_byo_agent  # lazy: no httpx for claude-only workers
+            return run_byo_agent(prompt, cwd, packet_id, mode,
+                                 post_log=lambda m, s="stdout": self.post_log(packet_id, m, s))
+        return self.run_claude(prompt, cwd, claude_args, packet_id)
+
     def _execute_packet(self, payload: dict[str, Any], packet_id: int, title: str) -> dict[str, Any]:
         cwd = self.workspace or payload.get("cwd") or os.getcwd()
         if self.workspace and payload.get("workspace_subdir"):
@@ -576,7 +586,7 @@ class BridgeClient:
             if mode == "checks":
                 return {"success": False, "stderr": "Automation did not run in dry-run mode.",
                         "artifacts": {"dry_run": True}}
-            return self.run_claude(prompt, cwd, claude_args, packet_id)
+            return self._run_brain(prompt, cwd, claude_args, packet_id, mode)
         with tempfile.TemporaryDirectory(prefix="cloudops-work-") as tmp:
             checkout = Path(tmp) / "repo"
             root = self._repo_root(cwd)
@@ -596,7 +606,7 @@ class BridgeClient:
                         raise ValueError("QA needs a pinned revision published on the configured delivery branch")
                     result = self._quality_checks(checkout, packet_id, workdir)
                 else:
-                    result = self.run_claude(prompt, str(workdir), claude_args, packet_id)
+                    result = self._run_brain(prompt, str(workdir), claude_args, packet_id, mode)
                 artifacts = dict(result.get("artifacts") or {})
                 if result.get("success") and not artifacts.get("claude_missing"):
                     if mode == "write":
@@ -619,7 +629,7 @@ class BridgeClient:
                         if changes.stdout.strip() or self._git(checkout, "rev-parse", "HEAD").stdout.strip() != base:
                             result.update(success=False, stderr="Read/verify packet changed the checked-out revision")
                 artifacts["revision"] = (artifacts.get("git_publish") or {}).get("revision", base)
-                artifacts["brain"] = "claude_code_subscription"
+                artifacts.setdefault("brain", "claude_code_subscription")
                 result["artifacts"] = artifacts
                 return result
             finally:
