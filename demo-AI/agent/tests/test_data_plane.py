@@ -31,7 +31,7 @@ class FakeBlob:
 class FakeStorage:
     def __init__(self):
         self.object_name = ""
-        self.blob = FakeBlob()
+        self.uploaded_blob = FakeBlob()
 
     def bucket(self, name):
         assert name == "private-archive"
@@ -39,7 +39,7 @@ class FakeStorage:
 
     def blob(self, name):
         self.object_name = name
-        return self.blob
+        return self.uploaded_blob
 
 
 def test_audit_outbox_delivers_with_stable_bigquery_row_id(tmp_path, monkeypatch):
@@ -71,7 +71,7 @@ def test_gcs_archive_is_compressed_crc_checked_and_create_only(tmp_path, monkeyp
     client = FakeStorage()
     uri = cloud_archive.archive_control_plane(client=client)
     assert uri.startswith("gs://private-archive/agent-control-plane/")
-    assert client.blob.kwargs["if_generation_match"] == 0
-    assert client.blob.kwargs["checksum"] == "crc32c"
-    lines = gzip.decompress(client.blob.data).decode().splitlines()
+    assert client.uploaded_blob.kwargs["if_generation_match"] == 0
+    assert client.uploaded_blob.kwargs["checksum"] == "crc32c"
+    lines = gzip.decompress(client.uploaded_blob.data).decode().splitlines()
     assert json.loads(lines[0])["schema"] == "agent_private"
