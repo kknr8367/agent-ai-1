@@ -45,9 +45,11 @@ def test_high_stakes_kinds_always_need_a_human(monkeypatch: pytest.MonkeyPatch):
     get_settings.cache_clear()
     try:
         eng = PolicyEngine({"require_human_approval": []})
-        for kind in ("secrets", "iam", "deploy_prod", "dangerous_command"):
+        for kind in ("secrets", "iam", "deploy_prod", "dangerous_command", "spend_override"):
             assert eng.requires_human_for(kind) is True, kind
-        assert set(ALWAYS_HUMAN_KINDS) <= {"secrets", "iam", "deploy_prod", "dangerous_command"}
+        assert set(ALWAYS_HUMAN_KINDS) == {
+            "secrets", "iam", "deploy_prod", "dangerous_command", "spend_override",
+        }
         # ...a benign kind is still auto-approved under opt-in autonomy.
         assert eng.requires_human_for("general") is False
     finally:

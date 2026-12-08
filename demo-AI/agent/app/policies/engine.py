@@ -23,8 +23,10 @@ class PolicyViolation:
 # High-blast-radius actions on a production system. These always require a human,
 # regardless of unattended/auto-approve settings — a denylist of "never silently
 # automate this" that defense-in-depth keeps even if someone opts into autonomy.
+# spend_override is included so lifting the daily spend cap can never be
+# auto-cleared, matching safety.yaml's require_human_approval list.
 ALWAYS_HUMAN_KINDS: frozenset[str] = frozenset(
-    {"secrets", "iam", "deploy_prod", "dangerous_command"}
+    {"secrets", "iam", "deploy_prod", "dangerous_command", "spend_override"}
 )
 
 
