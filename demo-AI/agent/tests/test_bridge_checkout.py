@@ -59,7 +59,7 @@ def test_bridge_uses_disposable_checkout_and_never_publishes_failed_work(tmp_pat
             assert "--restricted" in args and "Bash" not in args
             (work.parent / "outside-product.txt").write_text("do not publish")
             return {"success": True, "stdout": "Attempted out-of-scope change"}
-        if "--tools" in args:
+        if "Read,Glob,Grep" in args:
             return {"success": True, "stdout": "Read-only report"}
         readme.write_text("generated change")
         return {"success": _packet_id == 3, "stdout": "Implementation result"}
